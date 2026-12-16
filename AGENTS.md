@@ -38,11 +38,11 @@ Profile: authorization code + PKCE (S256 only); no implicit or password grants.
 
 1. **Foundations (done)**: config, package layout, SQLite store + migrations (all tables), argon2id, token helpers, user CRUD, tests.
 2. **Users, login and CLI**:
-   - Service layer (validation shared by CLI, web and later the admin API).
-   - Bootstrap admin when the user table is empty: `KAPU_ADMIN_USERNAME` / `KAPU_ADMIN_EMAIL` / `KAPU_ADMIN_PASSWORD`, or a random password printed once. Ignored once any user exists.
+   - Service layer (validation shared by CLI, web and later the admin API). A single `CreateUser(ctx, params)` with an `IsAdmin` param; the only Phase 2 caller is `admin-user add`, which always sets it. The Phase 6 API has no `is_admin` field and rejects requests that set it.
+   - No bootstrap admin and no `KAPU_ADMIN_*` env vars: the first admin is created with `admin-user add` where the DB lives (document in README). Regular (non-admin) users are out of scope until the Phase 6 admin API, so only admins can log in until then.
    - `/login` and `/logout`, sessions, CSRF.
    - CLI subcommands (same binary, opens the SQLite file directly, so it must run where the DB is, e.g. `docker exec`):
-     - `user add [--admin]` (password prompted, not passed as an argument)
+     - `admin-user add` (always creates an admin, no `--admin` flag; password prompted, not passed as an argument). Open: whether to add `list` and `delete`.
      - `client add|list|delete` (client ID chosen by the caller, redirect URIs, scopes, public or confidential)
      - `admin-key create --name <n> [--expires <d>]` (prints the key once), `admin-key list`, `admin-key revoke <name>` (needs a new `admin_keys` table via migration 002: name, key hash, created/expires/revoked timestamps)
 3. **Authorization endpoint** (`/authorize`): exact redirect URI match, PKCE, login/consent, auth codes (single-use, ~60s).

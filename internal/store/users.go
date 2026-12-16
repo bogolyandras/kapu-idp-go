@@ -51,13 +51,6 @@ func (s *Store) UserByID(ctx context.Context, id string) (User, error) {
 		`SELECT id, username, email, password_hash, is_admin, created_at FROM users WHERE id = ?`, id))
 }
 
-// CountUsers returns the number of users (used to bootstrap the first admin).
-func (s *Store) CountUsers(ctx context.Context) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
-	return n, err
-}
-
 func (s *Store) scanUser(row *sql.Row) (User, error) {
 	var u User
 	var created int64

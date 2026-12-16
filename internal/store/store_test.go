@@ -57,9 +57,6 @@ func TestUsers(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t)
 
-	if n, _ := s.CountUsers(ctx); n != 0 {
-		t.Fatalf("count = %d", n)
-	}
 	u, err := s.CreateUser(ctx, "Alice", "alice@example.com", "hash", true)
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +81,5 @@ func TestUsers(t *testing.T) {
 	}
 	if _, err := s.CreateUser(ctx, "alice2", "Alice@Example.com", "h", false); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate email: err = %v", err)
-	}
-	if n, _ := s.CountUsers(ctx); n != 1 {
-		t.Fatalf("count = %d", n)
 	}
 }
