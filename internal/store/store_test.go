@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func openTest(t *testing.T) *Store {
@@ -25,7 +26,7 @@ func TestMigrateCreatesTablesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"users", "clients", "client_redirect_uris", "sessions", "auth_codes", "refresh_tokens", "signing_keys"} {
+	for _, table := range []string{"users", "clients", "client_redirect_uris", "sessions", "auth_codes", "refresh_tokens", "signing_keys", "admin_keys"} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing (n=%d err=%v)", table, n, err)
@@ -40,7 +41,7 @@ func TestMigrateCreatesTablesAndIsIdempotent(t *testing.T) {
 	}
 	defer s.Close()
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 1 {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("schema_migrations rows = %d, err = %v", n, err)
 	}
 }
@@ -81,5 +82,102 @@ func TestUsers(t *testing.T) {
 	}
 	if _, err := s.CreateUser(ctx, "alice2", "Alice@Example.com", "h", false); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate email: err = %v", err)
+	}
+}
+
+func TestSessions(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	u, err := s.CreateUser(ctx, "alice", "alice@example.com", "hash", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id, exp, err := s.CreateSession(ctx, u.ID, time.Hour)
+	if err != nil || id == "" || !exp.After(time.Now()) {
+		t.Fatalf("CreateSession: %q %v %v", id, exp, err)
+	}
+	var stored string
+	if err := s.db.QueryRowContext(ctx, `SELECT id_hash FROM sessions`).Scan(&stored); err != nil || stored == id {
+		t.Fatalf("session ID must be stored hashed: %q %v", stored, err)
+	}
+	if got, err := s.SessionUser(ctx, id); err != nil || got.ID != u.ID {
+		t.Fatalf("SessionUser: %+v %v", got, err)
+	}
+	if _, err := s.SessionUser(ctx, "unknown"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown session: %v", err)
+	}
+
+	expired, _, err := s.CreateSession(ctx, u.ID, -time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SessionUser(ctx, expired); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired session: %v", err)
+	}
+
+	if err := s.DeleteSession(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SessionUser(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted session: %v", err)
+	}
+}
+
+func TestClients(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+
+	c, err := s.CreateClient(ctx, Client{ID: "app", Name: "App", SecretHash: "h", Scopes: []string{"openid", "email"}, RedirectURIs: []string{"https://b/cb", "https://a/cb"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Public() || len(c.RedirectURIs) != 2 || c.RedirectURIs[0] != "https://a/cb" || len(c.Scopes) != 2 {
+		t.Fatalf("client: %+v", c)
+	}
+	p, err := s.CreateClient(ctx, Client{ID: "spa", Name: "SPA", Scopes: []string{"openid"}, RedirectURIs: []string{"https://s/cb"}})
+	if err != nil || !p.Public() {
+		t.Fatalf("public client: %+v %v", p, err)
+	}
+	if _, err := s.CreateClient(ctx, Client{ID: "app", Name: "x", Scopes: []string{"openid"}}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	if list, err := s.ListClients(ctx); err != nil || len(list) != 2 || list[0].ID != "app" || len(list[0].RedirectURIs) != 2 {
+		t.Fatalf("list: %+v %v", list, err)
+	}
+	if err := s.DeleteClient(ctx, "app"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM client_redirect_uris WHERE client_id='app'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("redirect URIs did not cascade: %d %v", n, err)
+	}
+	if err := s.DeleteClient(ctx, "app"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete missing: %v", err)
+	}
+}
+
+func TestAdminKeys(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	exp := time.Now().Add(time.Hour)
+	if _, err := s.CreateAdminKey(ctx, "a", "hash-a", &exp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAdminKey(ctx, "a", "hash-other", nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate name: %v", err)
+	}
+	if _, err := s.CreateAdminKey(ctx, "b", "hash-a", nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate hash: %v", err)
+	}
+	if err := s.RevokeAdminKey(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeAdminKey(ctx, "zzz"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoke missing: %v", err)
+	}
+	keys, err := s.ListAdminKeys(ctx)
+	if err != nil || len(keys) != 1 || keys[0].RevokedAt == nil || keys[0].ExpiresAt == nil || keys[0].Active(time.Now()) {
+		t.Fatalf("list: %+v %v", keys, err)
 	}
 }

@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phase 1 (foundations) is done: configuration, SQLite storage with migrations, argon2id password hashing and a `/health` endpoint that checks the database. The OAuth/OIDC endpoints are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Early stage. Phases 1 and 2 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, and CLI commands to manage admin users, clients and admin keys. The OAuth/OIDC endpoints (`/authorize`, `/token`, ...) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -19,6 +19,35 @@ go run .
 ```
 
 Then open http://localhost:8080.
+
+## Administration (CLI)
+
+The same binary has admin subcommands. They open the SQLite file directly, so run them where the database lives (e.g. `docker exec -i <container> kapu-idp-go ...`, with the same `KAPU_DB_PATH`). With no subcommand the server starts.
+
+```sh
+# The first admin. There is no bootstrap user; only admins exist until the admin API (phase 6).
+# The password is prompted (twice, no echo); with piped stdin one line is read instead.
+kapu-idp-go admin-user add --username alice --email alice@example.com
+
+# Clients: you choose the ID. Redirect URIs must be https (http only for localhost)
+# and are matched exactly. Confidential clients get a generated secret, shown once.
+kapu-idp-go client add --id my-app --redirect-uri https://app.example.com/callback \
+    --scope "openid profile email"        # add --public for a PKCE-only client without a secret
+kapu-idp-go client list
+kapu-idp-go client delete my-app
+
+# Admin keys for automation (e.g. Terraform). Shown once, stored only as a hash.
+# Rotate: create a new key, update the CI secret, then revoke the old one.
+kapu-idp-go admin-key create --name ci-2026 --expires 90d
+kapu-idp-go admin-key list
+kapu-idp-go admin-key revoke ci-2026
+```
+
+Allowed scopes are `openid` (required), `profile`, `email` and `offline_access`.
+
+## Login
+
+`GET /login` shows the sign-in form; `POST /login` creates a 12-hour session. Cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` with a `__Host-` prefix whenever `KAPU_ISSUER` is `https`. Forms carry a CSRF token. Failed logins are rate limited in memory (10 per client IP and 20 per username per 15 minutes); errors never say which of username or password was wrong. Behind a reverse proxy the limiter sees the proxy's address, since forwarded headers are not trusted yet.
 
 ## Configuration
 

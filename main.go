@@ -1,15 +1,23 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
+	"kapu-idp-go/internal/cli"
 	"kapu-idp-go/internal/config"
+	"kapu-idp-go/internal/service"
 	"kapu-idp-go/internal/store"
 	"kapu-idp-go/internal/web"
 )
@@ -27,11 +35,24 @@ func main() {
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
+	svc := service.New(st)
+
+	if len(os.Args) > 1 {
+		if !cli.IsCommand(os.Args[1]) {
+			fmt.Fprint(os.Stderr, cli.Usage)
+			st.Close()
+			os.Exit(2)
+		}
+		c := &cli.CLI{Svc: svc, Out: os.Stdout, Err: os.Stderr, ReadPassword: readPassword}
+		code := c.Run(ctx, os.Args[1:])
+		st.Close()
+		os.Exit(code)
+	}
 	defer st.Close()
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.NewHandler(st),
+		Handler:           web.NewHandler(st, svc, strings.HasPrefix(cfg.Issuer, "https://")),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -45,4 +66,33 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// readPassword prompts on a terminal (twice, without echo). When stdin is not
+// a terminal, e.g. `docker exec -i`, it reads a single line from stdin.
+func readPassword(prompt string) (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil && line == "" {
+			return "", errors.New("no password on stdin")
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	fmt.Fprint(os.Stderr, prompt)
+	pw, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprint(os.Stderr, "Confirm password: ")
+	again, err := term.ReadPassword(fd)
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	if string(pw) != string(again) {
+		return "", errors.New("passwords do not match")
+	}
+	return string(pw), nil
 }

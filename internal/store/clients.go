@@ -1,0 +1,144 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Client is a registered OAuth client (relying party).
+type Client struct {
+	ID           string
+	Name         string
+	SecretHash   string // empty for public clients
+	Scopes       []string
+	RedirectURIs []string
+	CreatedAt    time.Time
+}
+
+// Public reports whether the client has no secret (PKCE only).
+func (c Client) Public() bool { return c.SecretHash == "" }
+
+// CreateClient inserts a client and its redirect URIs atomically. secretHash is
+// empty for public clients. Returns ErrConflict if the ID is taken.
+func (s *Store) CreateClient(ctx context.Context, c Client) (Client, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Client{}, err
+	}
+	defer tx.Rollback()
+
+	var secret any
+	if c.SecretHash != "" {
+		secret = c.SecretHash
+	}
+	now := time.Now().UTC().Unix()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO clients (id, name, secret_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?)`,
+		c.ID, c.Name, secret, strings.Join(c.Scopes, " "), now); err != nil {
+		if isConflict(err) {
+			return Client{}, ErrConflict
+		}
+		return Client{}, err
+	}
+	for _, uri := range c.RedirectURIs {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO client_redirect_uris (client_id, uri) VALUES (?, ?)`, c.ID, uri); err != nil {
+			if isConflict(err) { // duplicate URI in the input
+				continue
+			}
+			return Client{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Client{}, err
+	}
+	return s.ClientByID(ctx, c.ID)
+}
+
+// ClientByID returns the client with its redirect URIs, or ErrNotFound.
+func (s *Store) ClientByID(ctx context.Context, id string) (Client, error) {
+	var c Client
+	var secret sql.NullString
+	var scopes string
+	var created int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, secret_hash, scopes, created_at FROM clients WHERE id = ?`, id).
+		Scan(&c.ID, &c.Name, &secret, &scopes, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Client{}, ErrNotFound
+	}
+	if err != nil {
+		return Client{}, err
+	}
+	c.SecretHash = secret.String
+	c.Scopes = strings.Fields(scopes)
+	c.CreatedAt = time.Unix(created, 0).UTC()
+	c.RedirectURIs, err = s.redirectURIs(ctx, id)
+	return c, err
+}
+
+// ListClients returns all clients ordered by ID.
+func (s *Store) ListClients(ctx context.Context) ([]Client, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM clients ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close() // the pool has a single connection: release it before the next queries
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	clients := make([]Client, 0, len(ids))
+	for _, id := range ids {
+		c, err := s.ClientByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		clients = append(clients, c)
+	}
+	return clients, nil
+}
+
+// DeleteClient removes a client; its redirect URIs, codes and refresh tokens
+// cascade. Returns ErrNotFound if it does not exist.
+func (s *Store) DeleteClient(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM clients WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) redirectURIs(ctx context.Context, clientID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT uri FROM client_redirect_uris WHERE client_id = ? ORDER BY uri`, clientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var uris []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		uris = append(uris, u)
+	}
+	return uris, rows.Err()
+}

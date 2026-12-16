@@ -2,26 +2,90 @@
 package web
 
 import (
+	"errors"
 	"fmt"
+	"html/template"
+	"log"
 	"net/http"
 
+	"kapu-idp-go/internal/service"
 	"kapu-idp-go/internal/store"
 )
 
+// Server holds the handler dependencies.
+type Server struct {
+	st  *store.Store
+	svc *service.Service
+	// secureCookies sets the Secure flag (and the __Host- cookie prefix);
+	// true whenever the issuer is https.
+	secureCookies bool
+	limiter       *limiter
+}
+
 // NewHandler returns the root HTTP handler.
-func NewHandler(st *store.Store) http.Handler {
+func NewHandler(st *store.Store, svc *service.Service, secureCookies bool) http.Handler {
+	s := &Server{st: st, svc: svc, secureCookies: secureCookies, limiter: newLimiter()}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintln(w, "Hello from kapu-idp-go")
+	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("GET /login", s.loginForm)
+	mux.HandleFunc("POST /login", s.loginSubmit)
+	mux.HandleFunc("POST /logout", s.logout)
+	return securityHeaders(mux)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+		next.ServeHTTP(w, r)
 	})
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if err := st.Ping(r.Context()); err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			fmt.Fprintln(w, `{"status":"unavailable"}`)
-			return
+}
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := s.st.Ping(r.Context()); err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprintln(w, `{"status":"unavailable"}`)
+		return
+	}
+	fmt.Fprintln(w, `{"status":"ok"}`)
+}
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	user, _ := s.currentUser(r)
+	s.render(w, r, http.StatusOK, homeTmpl, map[string]any{"User": user, "CSRF": s.csrfToken(w, r)})
+}
+
+// currentUser returns the user of the request's live session, if any.
+func (s *Server) currentUser(r *http.Request) (*store.User, string) {
+	c, err := r.Cookie(s.cookieName(sessionCookie))
+	if err != nil || c.Value == "" {
+		return nil, ""
+	}
+	u, err := s.st.SessionUser(r.Context(), c.Value)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.Printf("session lookup: %v", err)
 		}
-		fmt.Fprintln(w, `{"status":"ok"}`)
-	})
-	return mux
+		return nil, ""
+	}
+	return &u, c.Value
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, t *template.Template, data any) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := t.Execute(w, data); err != nil {
+		log.Printf("render: %v", err)
+	}
+}
+
+func (s *Server) serverError(w http.ResponseWriter, r *http.Request, what string, err error) {
+	log.Printf("%s: %v", what, err)
+	http.Error(w, "internal server error", http.StatusInternalServerError)
 }
