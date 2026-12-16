@@ -1,3 +1,2 @@
-.git
-.idea
-*.md
+*
+!kapu-idp-go
