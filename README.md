@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phases 1 and 2 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, and CLI commands to manage admin users, clients and admin keys. The OAuth/OIDC endpoints (`/authorize`, `/token`, ...) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Early stage. Phases 1 and 2 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, and CLI commands to manage admin users and clients. The OAuth/OIDC endpoints (`/authorize`, `/token`, ...) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -36,14 +36,12 @@ kapu-idp-go client add --id my-app --redirect-uri https://app.example.com/callba
 kapu-idp-go client list
 kapu-idp-go client delete my-app
 
-# Admin keys for automation (e.g. Terraform). Shown once, stored only as a hash.
-# Rotate: create a new key, update the CI secret, then revoke the old one.
-kapu-idp-go admin-key create --name ci-2026 --expires 90d
-kapu-idp-go admin-key list
-kapu-idp-go admin-key revoke ci-2026
+# The one client you must create by hand: automation (e.g. Terraform), which gets
+# short-lived tokens from the client_credentials grant and creates everything else.
+kapu-idp-go client add --id terraform --scope admin:config
 ```
 
-Allowed scopes are `openid` (required), `profile`, `email` and `offline_access`.
+Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `admin:config` and `admin:users`. `admin:config` (manage clients and resources) is for confidential machine clients and needs no `openid`; `admin:users` (manage users) is for the separate admin web app. There is no admin UI in this server: administration happens in another app that signs in through this IdP. The token and admin API endpoints are not built yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Login
 

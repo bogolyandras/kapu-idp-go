@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"kapu-idp-go/internal/crypto"
 	"kapu-idp-go/internal/store"
@@ -154,38 +153,27 @@ func TestClientValidation(t *testing.T) {
 	}
 }
 
-func TestAdminKeys(t *testing.T) {
+func TestAdminScopes(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSvc(t)
+	ok := []string{"https://a.example.com/cb"}
 
-	key, k, err := s.CreateAdminKey(ctx, "ci", 24*time.Hour)
-	if err != nil {
-		t.Fatal(err)
+	// Terraform-style client: confidential, admin:config only, no openid needed.
+	c, secret, err := s.CreateClient(ctx, CreateClientParams{ID: "terraform", Scopes: []string{"admin:config"}, Confidential: true})
+	if err != nil || secret == "" || len(c.Scopes) != 1 {
+		t.Fatalf("terraform client: %+v %q %v", c, secret, err)
 	}
-	if !strings.HasPrefix(key, KeyPrefix) || len(key) < 40 || k.ExpiresAt == nil || !k.Active(time.Now()) || k.Active(time.Now().Add(48*time.Hour)) {
-		t.Fatalf("key %q meta %+v", key, k)
+	// Admin web app: public client with openid + admin:users.
+	if _, _, err := s.CreateClient(ctx, CreateClientParams{ID: "admin-app", RedirectURIs: ok, Scopes: []string{"openid", "admin:users"}}); err != nil {
+		t.Fatalf("admin app: %v", err)
 	}
-	if _, _, err := s.CreateAdminKey(ctx, "ci2", 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.CreateAdminKey(ctx, "ci", 0); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate: %v", err)
-	}
-	if _, _, err := s.CreateAdminKey(ctx, "bad name", 0); !isValidation(err) {
-		t.Fatalf("bad name: %v", err)
-	}
-
-	if err := s.RevokeAdminKey(ctx, "ci"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RevokeAdminKey(ctx, "ci"); err != nil { // idempotent
-		t.Fatal(err)
-	}
-	if err := s.RevokeAdminKey(ctx, "nope"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("revoke missing: %v", err)
-	}
-	keys, err := s.ListAdminKeys(ctx)
-	if err != nil || len(keys) != 2 || keys[0].RevokedAt == nil || keys[1].RevokedAt != nil || keys[1].ExpiresAt != nil {
-		t.Fatalf("list: %+v %v", keys, err)
+	for name, p := range map[string]CreateClientParams{
+		"public admin:config":         {ID: "a", RedirectURIs: ok, Scopes: []string{"openid", "admin:config"}},
+		"admin:users without openid":  {ID: "b", RedirectURIs: ok, Scopes: []string{"admin:users"}, Confidential: true},
+		"admin:config + profile only": {ID: "c", RedirectURIs: ok, Scopes: []string{"admin:config", "profile"}, Confidential: true},
+	} {
+		if _, _, err := s.CreateClient(ctx, p); !isValidation(err) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

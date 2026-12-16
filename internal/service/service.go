@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"kapu-idp-go/internal/crypto"
 	"kapu-idp-go/internal/store"
@@ -104,7 +103,7 @@ type CreateClientParams struct {
 	ID           string
 	Name         string // defaults to ID
 	RedirectURIs []string
-	Scopes       []string // must include "openid"
+	Scopes       []string // must include "openid", except for a machine-only admin:config client
 	Confidential bool     // true: a client secret is generated
 }
 
@@ -120,13 +119,17 @@ func (s *Service) CreateClient(ctx context.Context, p CreateClientParams) (store
 	if len(p.Name) > 128 {
 		return store.Client{}, "", invalid("client name must be at most 128 characters")
 	}
-	uris, err := validateRedirectURIs(p.RedirectURIs)
+	scopes, err := validateScopes(p.Scopes, p.Confidential)
 	if err != nil {
 		return store.Client{}, "", err
 	}
-	scopes, err := validateScopes(p.Scopes)
-	if err != nil {
-		return store.Client{}, "", err
+	var uris []string
+	if !machineOnly(scopes) { // machine-only clients have no browser flow
+		if uris, err = validateRedirectURIs(p.RedirectURIs); err != nil {
+			return store.Client{}, "", err
+		}
+	} else if len(p.RedirectURIs) > 0 {
+		return store.Client{}, "", invalid("a machine-only client must not have redirect URIs")
 	}
 
 	c := store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, RedirectURIs: uris}
@@ -154,52 +157,6 @@ func (s *Service) DeleteClient(ctx context.Context, id string) error {
 	err := s.st.DeleteClient(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("client %q: %w", id, ErrNotFound)
-	}
-	return err
-}
-
-// KeyPrefix starts every admin key so leaked keys are recognisable.
-const KeyPrefix = "kapu_"
-
-// CreateAdminKey creates a key named name. ttl <= 0 means it never expires.
-// The returned key is shown once; only its hash is stored.
-func (s *Service) CreateAdminKey(ctx context.Context, name string, ttl time.Duration) (string, store.AdminKey, error) {
-	if err := validateIdentifier("key name", name); err != nil {
-		return "", store.AdminKey{}, err
-	}
-	if ttl < 0 {
-		return "", store.AdminKey{}, invalid("expiry must be positive")
-	}
-	tok, err := crypto.RandomToken(32)
-	if err != nil {
-		return "", store.AdminKey{}, err
-	}
-	key := KeyPrefix + tok
-	var exp *time.Time
-	if ttl > 0 {
-		t := time.Now().Add(ttl)
-		exp = &t
-	}
-	k, err := s.st.CreateAdminKey(ctx, name, crypto.HashToken(key), exp)
-	if errors.Is(err, store.ErrConflict) {
-		return "", store.AdminKey{}, fmt.Errorf("admin key %q: %w", name, ErrConflict)
-	}
-	if err != nil {
-		return "", store.AdminKey{}, err
-	}
-	return key, k, nil
-}
-
-// ListAdminKeys returns all admin keys (metadata only).
-func (s *Service) ListAdminKeys(ctx context.Context) ([]store.AdminKey, error) {
-	return s.st.ListAdminKeys(ctx)
-}
-
-// RevokeAdminKey revokes the named key.
-func (s *Service) RevokeAdminKey(ctx context.Context, name string) error {
-	err := s.st.RevokeAdminKey(ctx, name)
-	if errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("admin key %q: %w", name, ErrNotFound)
 	}
 	return err
 }

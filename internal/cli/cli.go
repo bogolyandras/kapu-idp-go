@@ -8,10 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"kapu-idp-go/internal/service"
 )
@@ -25,15 +23,12 @@ With no command the server starts. Commands:
   client add --id <id> --redirect-uri <uri>... [--name <n>] [--scope "openid profile"] [--public]
   client list
   client delete <id>
-  admin-key create --name <name> [--expires 90d]
-  admin-key list
-  admin-key revoke <name>
 `
 
 // IsCommand reports whether arg is the first word of a CLI command.
 func IsCommand(arg string) bool {
 	switch arg {
-	case "admin-user", "client", "admin-key", "help", "-h", "--help":
+	case "admin-user", "client", "help", "-h", "--help":
 		return true
 	}
 	return false
@@ -82,12 +77,6 @@ func (c *CLI) run(ctx context.Context, args []string) error {
 		err = c.clientList(ctx, rest)
 	case "client delete":
 		err = c.clientDelete(ctx, rest)
-	case "admin-key create":
-		err = c.adminKeyCreate(ctx, rest)
-	case "admin-key list":
-		err = c.adminKeyList(ctx, rest)
-	case "admin-key revoke":
-		err = c.adminKeyRevoke(ctx, rest)
 	default:
 		fmt.Fprint(c.Err, Usage)
 		return errUsage
@@ -142,7 +131,7 @@ func (c *CLI) clientAdd(ctx context.Context, args []string) error {
 		return err
 	}
 	if *id == "" || fs.NArg() != 0 {
-		return errors.New("client add requires --id and at least one --redirect-uri")
+		return errors.New("client add requires --id (and at least one --redirect-uri unless the only scope is admin:config)")
 	}
 	cl, secret, err := c.Svc.CreateClient(ctx, service.CreateClientParams{
 		ID: *id, Name: *name, RedirectURIs: uris, Scopes: strings.Fields(*scope), Confidential: !*public,
@@ -186,88 +175,4 @@ func (c *CLI) clientDelete(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.Out, "deleted client %s\n", args[0])
 	return nil
-}
-
-func (c *CLI) adminKeyCreate(ctx context.Context, args []string) error {
-	fs := c.flags("admin-key create")
-	name := fs.String("name", "", "key name")
-	expires := fs.String("expires", "", `lifetime, e.g. "90d" or "720h" (default: never expires)`)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *name == "" || fs.NArg() != 0 {
-		return errors.New("admin-key create requires --name")
-	}
-	var ttl time.Duration
-	if *expires != "" {
-		var err error
-		if ttl, err = parseLifetime(*expires); err != nil {
-			return err
-		}
-	}
-	key, k, err := c.Svc.CreateAdminKey(ctx, *name, ttl)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(c.Out, "created admin key %s\n", k.Name)
-	if k.ExpiresAt != nil {
-		fmt.Fprintf(c.Out, "expires: %s\n", k.ExpiresAt.Format(time.RFC3339))
-	}
-	fmt.Fprintf(c.Out, "key (shown once, store it now): %s\n", key)
-	return nil
-}
-
-func (c *CLI) adminKeyList(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return errors.New("admin-key list takes no arguments")
-	}
-	keys, err := c.Svc.ListAdminKeys(ctx)
-	if err != nil {
-		return err
-	}
-	now := time.Now()
-	tw := tabwriter.NewWriter(c.Out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSTATUS\tCREATED\tEXPIRES")
-	for _, k := range keys {
-		status := "active"
-		switch {
-		case k.RevokedAt != nil:
-			status = "revoked"
-		case !k.Active(now):
-			status = "expired"
-		}
-		exp := "never"
-		if k.ExpiresAt != nil {
-			exp = k.ExpiresAt.Format(time.RFC3339)
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", k.Name, status, k.CreatedAt.Format(time.RFC3339), exp)
-	}
-	return tw.Flush()
-}
-
-func (c *CLI) adminKeyRevoke(ctx context.Context, args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: admin-key revoke <name>")
-	}
-	if err := c.Svc.RevokeAdminKey(ctx, args[0]); err != nil {
-		return err
-	}
-	fmt.Fprintf(c.Out, "revoked admin key %s\n", args[0])
-	return nil
-}
-
-// parseLifetime accepts time.ParseDuration syntax plus a "d" (days) suffix.
-func parseLifetime(s string) (time.Duration, error) {
-	if days, ok := strings.CutSuffix(s, "d"); ok {
-		n, err := strconv.Atoi(days)
-		if err != nil || n <= 0 || n > 36500 {
-			return 0, fmt.Errorf("invalid --expires %q", s)
-		}
-		return time.Duration(n) * 24 * time.Hour, nil
-	}
-	d, err := time.ParseDuration(s)
-	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("invalid --expires %q", s)
-	}
-	return d, nil
 }

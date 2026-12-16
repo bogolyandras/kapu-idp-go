@@ -53,6 +53,9 @@ func TestCLI(t *testing.T) {
 	if code != 0 || strings.Contains(out, "secret") {
 		t.Fatalf("public client add: %d %q", code, out)
 	}
+	if code, out, _ := run(t, svc, "client", "add", "--id", "terraform", "--scope", "admin:config"); code != 0 || !strings.Contains(out, "client secret") {
+		t.Fatalf("terraform client: %d %q", code, out)
+	}
 	if code, _, errs := run(t, svc, "client", "add", "--id", "bad", "--redirect-uri", "http://evil.example.com/"); code != 1 || !strings.Contains(errs, "localhost") {
 		t.Fatalf("bad uri: %d %q", code, errs)
 	}
@@ -67,34 +70,10 @@ func TestCLI(t *testing.T) {
 		t.Fatal("deleting a missing client should fail")
 	}
 
-	code, out, errs = run(t, svc, "admin-key", "create", "--name", "ci", "--expires", "90d")
-	if code != 0 || !strings.Contains(out, "key (shown once") || !strings.Contains(out, "expires:") {
-		t.Fatalf("admin-key create: %d %q %q", code, out, errs)
-	}
-	if code, _, _ = run(t, svc, "admin-key", "create", "--name", "bad", "--expires", "soon"); code != 1 {
-		t.Fatal("bad --expires accepted")
-	}
-	run(t, svc, "admin-key", "create", "--name", "ci-new")
-	if code, _, _ = run(t, svc, "admin-key", "revoke", "ci"); code != 0 {
-		t.Fatal("revoke failed")
-	}
-	code, out, _ = run(t, svc, "admin-key", "list")
-	if code != 0 || !strings.Contains(out, "revoked") || !strings.Contains(out, "active") || strings.Contains(out, "kapu_") {
-		t.Fatalf("admin-key list: %q", out)
-	}
-
 	if code, _, _ = run(t, svc, "bogus"); code == 0 {
 		t.Fatal("unknown command accepted")
 	}
 	if code, out, _ = run(t, svc); code != 0 || !strings.Contains(out, "usage") {
 		t.Fatalf("usage: %d %q", code, out)
-	}
-}
-
-func TestParseLifetime(t *testing.T) {
-	for in, ok := range map[string]bool{"90d": true, "24h": true, "30m": true, "0d": false, "-1d": false, "x": false, "": false, "0s": false} {
-		if _, err := parseLifetime(in); (err == nil) != ok {
-			t.Errorf("parseLifetime(%q): err = %v", in, err)
-		}
 	}
 }

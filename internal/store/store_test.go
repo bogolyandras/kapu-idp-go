@@ -26,7 +26,7 @@ func TestMigrateCreatesTablesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"users", "clients", "client_redirect_uris", "sessions", "auth_codes", "refresh_tokens", "signing_keys", "admin_keys"} {
+	for _, table := range []string{"users", "clients", "client_redirect_uris", "sessions", "auth_codes", "refresh_tokens", "signing_keys"} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing (n=%d err=%v)", table, n, err)
@@ -41,7 +41,7 @@ func TestMigrateCreatesTablesAndIsIdempotent(t *testing.T) {
 	}
 	defer s.Close()
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 2 {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 3 {
 		t.Fatalf("schema_migrations rows = %d, err = %v", n, err)
 	}
 }
@@ -157,27 +157,10 @@ func TestClients(t *testing.T) {
 	}
 }
 
-func TestAdminKeys(t *testing.T) {
-	ctx := context.Background()
+func TestAdminKeysTableDropped(t *testing.T) {
 	s := openTest(t)
-	exp := time.Now().Add(time.Hour)
-	if _, err := s.CreateAdminKey(ctx, "a", "hash-a", &exp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.CreateAdminKey(ctx, "a", "hash-other", nil); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate name: %v", err)
-	}
-	if _, err := s.CreateAdminKey(ctx, "b", "hash-a", nil); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate hash: %v", err)
-	}
-	if err := s.RevokeAdminKey(ctx, "a"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RevokeAdminKey(ctx, "zzz"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("revoke missing: %v", err)
-	}
-	keys, err := s.ListAdminKeys(ctx)
-	if err != nil || len(keys) != 1 || keys[0].RevokedAt == nil || keys[0].ExpiresAt == nil || keys[0].Active(time.Now()) {
-		t.Fatalf("list: %+v %v", keys, err)
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='admin_keys'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("admin_keys still exists (n=%d err=%v)", n, err)
 	}
 }

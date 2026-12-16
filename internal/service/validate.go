@@ -19,9 +19,6 @@ var (
 	identifierRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-// knownScopes are the scopes a client may be allowed to request.
-var knownScopes = map[string]bool{"openid": true, "profile": true, "email": true, "offline_access": true}
-
 func validateUsername(u string) error {
 	if !usernameRE.MatchString(u) {
 		return invalid("username must be 3-64 characters: letters, digits, '.', '_' or '-', starting with a letter or digit")
@@ -100,21 +97,48 @@ func validateRedirectURI(raw string) error {
 	return nil
 }
 
-func validateScopes(in []string) ([]string, error) {
+// Scopes a client may be allowed to request. The admin scopes protect the
+// admin API: admin:config (clients, resources; for automation such as
+// Terraform, confidential clients only) and admin:users (users and their
+// assignments; for the admin web app, which may be a public client).
+const (
+	scopeAdminConfig = "admin:config"
+	scopeAdminUsers  = "admin:users"
+)
+
+var knownScopes = map[string]bool{
+	"openid": true, "profile": true, "email": true, "offline_access": true,
+	scopeAdminConfig: true, scopeAdminUsers: true,
+}
+
+// validateScopes checks scopes against the known set. openid is required
+// unless the client only ever gets admin:config through client_credentials,
+// which has no user and so no ID token.
+func validateScopes(in []string, confidential bool) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, s := range in {
 		if !knownScopes[s] {
-			return nil, invalid("unknown scope %q (allowed: openid, profile, email, offline_access)", s)
+			return nil, invalid("unknown scope %q (allowed: openid, profile, email, offline_access, admin:config, admin:users)", s)
 		}
 		if !seen[s] {
 			seen[s] = true
 			out = append(out, s)
 		}
 	}
-	if !seen["openid"] {
+	if seen[scopeAdminConfig] && !confidential {
+		return nil, invalid("scope %s requires a confidential client", scopeAdminConfig)
+	}
+	machineOnly := machineOnly(out)
+	if !seen["openid"] && !machineOnly {
 		return nil, invalid("scopes must include openid")
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// machineOnly reports whether scopes are exactly admin:config: a client that
+// only uses client_credentials, with no user, ID token or redirect.
+func machineOnly(scopes []string) bool {
+	return len(scopes) == 1 && scopes[0] == scopeAdminConfig
 }
