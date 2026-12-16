@@ -2,3 +2,7 @@
 *.exe
 /kapu-idp-go
 /dist/
+
+*.db
+*.db-wal
+*.db-shm

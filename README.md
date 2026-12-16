@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Currently only a bare HTTP server with `/` and `/health`.
+Early stage. Phase 1 (foundations) is done: configuration, SQLite storage with migrations, argon2id password hashing and a `/health` endpoint that checks the database. The OAuth/OIDC endpoints are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -19,6 +19,18 @@ go run .
 ```
 
 Then open http://localhost:8080.
+
+## Configuration
+
+Environment variables:
+
+| Variable | Default | Description |
+|---|---|---|
+| `KAPU_ADDR` | `:8080` | Listen address |
+| `KAPU_ISSUER` | `http://localhost:8080` | Public base URL (OIDC issuer). Must be `https` unless it points at localhost |
+| `KAPU_DB_PATH` | `kapu.db` | SQLite database file (created on first start, migrations run automatically) |
+
+In Docker, keep the database on a volume, e.g. `-e KAPU_DB_PATH=/data/kapu.db -v kapu-data:/data` (the image runs as `nonroot`, so the volume must be writable by that user).
 
 ## Docker
 
