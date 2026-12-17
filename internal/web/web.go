@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"time"
 
 	"kapu-idp-go/internal/service"
 	"kapu-idp-go/internal/store"
@@ -31,6 +32,7 @@ func NewHandler(st *store.Store, svc *service.Service, secureCookies bool) http.
 	mux.HandleFunc("GET /login", s.loginForm)
 	mux.HandleFunc("POST /login", s.loginSubmit)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /authorize", s.authorize)
 	return securityHeaders(mux)
 }
 
@@ -62,18 +64,24 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 
 // currentUser returns the user of the request's live session, if any.
 func (s *Server) currentUser(r *http.Request) (*store.User, string) {
+	u, id, _ := s.currentSession(r)
+	return u, id
+}
+
+// currentSession is currentUser plus the time the user authenticated.
+func (s *Server) currentSession(r *http.Request) (*store.User, string, time.Time) {
 	c, err := r.Cookie(s.cookieName(sessionCookie))
 	if err != nil || c.Value == "" {
-		return nil, ""
+		return nil, "", time.Time{}
 	}
-	u, err := s.st.SessionUser(r.Context(), c.Value)
+	u, authTime, err := s.st.SessionUserAuth(r.Context(), c.Value)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("session lookup: %v", err)
 		}
-		return nil, ""
+		return nil, "", time.Time{}
 	}
-	return &u, c.Value
+	return &u, c.Value, authTime
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, t *template.Template, data any) {

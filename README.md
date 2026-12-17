@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phases 1 and 2 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, and CLI commands to manage admin users and clients. The OAuth/OIDC endpoints (`/authorize`, `/token`, ...) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Early stage. Phases 1 to 3 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), and CLI commands to manage admin users and clients. The remaining OAuth/OIDC endpoints (`/token`, ...) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -46,6 +46,12 @@ Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `a
 ## Login
 
 `GET /login` shows the sign-in form; `POST /login` creates a 12-hour session. Cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` with a `__Host-` prefix whenever `KAPU_ISSUER` is `https`. Forms carry a CSRF token. Failed logins are rate limited in memory (10 per client IP and 20 per username per 15 minutes); errors never say which of username or password was wrong. Behind a reverse proxy the limiter sees the proxy's address, since forwarded headers are not trusted yet.
+
+## Authorization endpoint
+
+`GET /authorize` starts the authorization code flow. Required parameters: `client_id`, `redirect_uri` (exact match against the client's registered URIs), `response_type=code`, `scope` (must include `openid` and only scopes the client may request), `code_challenge` and `code_challenge_method=S256`. PKCE is mandatory for every client, public or confidential; `plain` is rejected. `state` and `nonce` are passed through. Also supported: `prompt=none|login` and `max_age`. Not supported: request objects, `response_mode` other than `query`, consent (all clients are first-party and registered by an admin).
+
+An unknown client or unregistered redirect URI shows an error page and never redirects. Every other error is sent to the redirect URI as `error=...&state=...`. Without a session the browser is sent to `/login?next=...` and back. The code is single-use, valid for 60 seconds and stored only as a hash. Redeeming it needs `/token`, which is not built yet.
 
 ## Configuration
 

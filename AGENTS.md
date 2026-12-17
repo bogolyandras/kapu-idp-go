@@ -50,9 +50,9 @@ Profile: authorization code + PKCE (S256 only); `client_credentials` for machine
    - `/login` and `/logout`, sessions, CSRF, login rate limiting.
    - CLI subcommands (same binary, opens the SQLite file directly, so it must run where the DB is, e.g. `docker exec`):
      - `admin-user add` (always creates an admin, no `--admin` flag; password prompted, not passed as an argument). Open: whether to add `list` and `delete` (not built).
-     - `client add|list|delete` (client ID chosen by the caller, redirect URIs, scopes, public or confidential). Used to bootstrap the `terraform` client (confidential, scope `admin:config`).
+     - `client add|list|delete` (client ID chosen by the caller, redirect URIs, scopes, public or confidential). Used to bootstrap the `terraform` client (confidential, scope `admin:config`). Open: it can create any client, though Terraform is meant to own them (hand-made clients are not in Terraform state and could clash with later ones). Kept for now as a dev/recovery escape hatch; revisit in phase 7: leave it, restrict it to the bootstrap client, or warn on anything else.
    - Admin keys were built and then removed (migrations 002 and 003) in favour of `client_credentials`.
-3. **Authorization endpoint** (`/authorize`): exact redirect URI match, PKCE, login/consent, auth codes (single-use, ~60s). Redirects to `/login?next=...` when there is no session.
+3. **Authorization endpoint (done)** (`/authorize`): exact redirect URI match, PKCE, login/consent, auth codes (single-use, ~60s). Redirects to `/login?next=...` when there is no session.
 4. **Token endpoint** (`/token`): `authorization_code`, `refresh_token` (rotation and reuse detection) and `client_credentials` (confidential clients only, no refresh token, no ID token). Clients get an allowed-grants setting (new migration).
 5. **OIDC surface**: discovery, JWKS, `/userinfo`, ID token claims. Access tokens are signed JWTs with `iss`, `aud`, `scope`, `sub` (or `client_id` for machine tokens) and a short lifetime.
 6. **Resources and roles**: tables for resources, their scopes and roles, and user assignments; token scopes and `aud` are derived from them. Admin scopes are mapped onto the built-in admin resource.

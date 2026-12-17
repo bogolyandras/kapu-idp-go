@@ -48,6 +48,11 @@ var loginTmpl = template.Must(template.New("login").Parse(pageHead + `
 <button type="submit">Sign in</button>
 </form></body></html>`))
 
+var errorTmpl = template.Must(template.New("error").Parse(pageHead + `
+<h1>Request not valid</h1>
+<p class="error" role="alert">{{.Message}}</p>
+</body></html>`))
+
 var homeTmpl = template.Must(template.New("home").Parse(pageHead + `
 <h1>kapu-idp-go</h1>
 {{if .User}}

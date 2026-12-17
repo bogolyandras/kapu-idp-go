@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 
 	"kapu-idp-go/internal/crypto"
@@ -27,11 +29,29 @@ func (s *Store) CreateSession(ctx context.Context, userID string, ttl time.Durat
 
 // SessionUser returns the user owning a live (unexpired) session, or ErrNotFound.
 func (s *Store) SessionUser(ctx context.Context, sessionID string) (User, error) {
-	return s.scanUser(s.db.QueryRowContext(ctx,
-		`SELECT u.id, u.username, u.email, u.password_hash, u.is_admin, u.created_at
+	u, _, err := s.SessionUserAuth(ctx, sessionID)
+	return u, err
+}
+
+// SessionUserAuth is SessionUser plus the time the user authenticated, which
+// /authorize needs for max_age and the ID token's auth_time.
+func (s *Store) SessionUserAuth(ctx context.Context, sessionID string) (User, time.Time, error) {
+	var u User
+	var created, authTime int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT u.id, u.username, u.email, u.password_hash, u.is_admin, u.created_at, s.auth_time
 		   FROM sessions s JOIN users u ON u.id = s.user_id
 		  WHERE s.id_hash = ? AND s.expires_at > ?`,
-		crypto.HashToken(sessionID), time.Now().Unix()))
+		crypto.HashToken(sessionID), time.Now().Unix()).
+		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.IsAdmin, &created, &authTime)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, time.Time{}, err
+	}
+	u.CreatedAt = time.Unix(created, 0).UTC()
+	return u, time.Unix(authTime, 0).UTC(), nil
 }
 
 // DeleteSession ends a session. Deleting an unknown session is not an error.

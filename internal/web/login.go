@@ -93,7 +93,9 @@ func safeNext(next string) string {
 }
 
 func (s *Server) loginForm(w http.ResponseWriter, r *http.Request) {
-	if u, _ := s.currentUser(r); u != nil {
+	// reauth=1 (set by /authorize for prompt=login and max_age) shows the form
+	// even though a session exists.
+	if u, _ := s.currentUser(r); u != nil && r.URL.Query().Get("reauth") != "1" {
 		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
 		return
 	}
