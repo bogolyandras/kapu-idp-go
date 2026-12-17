@@ -31,7 +31,16 @@ func (s *Service) validateClient(ctx context.Context, p CreateClientParams) (sto
 	if err != nil {
 		return store.Client{}, err
 	}
-	grants, err := validateGrants(p.GrantTypes, scopes, p.Confidential)
+	// client_credentials can issue admin:config and the scopes of resources
+	// (but not admin:users, which belongs to an admin user).
+	isMachine := func(sc string) bool {
+		if sc == scopeAdminConfig {
+			return true
+		}
+		_, ok := owners[sc]
+		return ok && sc != scopeAdminUsers
+	}
+	grants, err := validateGrants(p.GrantTypes, scopes, p.Confidential, isMachine)
 	if err != nil {
 		return store.Client{}, err
 	}
@@ -65,9 +74,17 @@ func (s *Service) GetClient(ctx context.Context, id string) (store.Client, error
 // must match the existing one, or the client must be deleted and recreated. The
 // secret of an existing client is kept. For a new confidential client the
 // generated secret is returned once.
+//
+// The API never gives a client the admin:config scope that it does not already
+// have: that scope is full control of clients and resources, so only the CLI
+// (an operator where the database lives) hands it out. Otherwise a client
+// created through the API could be made an admin.
 func (s *Service) PutClient(ctx context.Context, p CreateClientParams) (c store.Client, secret string, created bool, err error) {
 	old, err := s.st.ClientByID(ctx, p.ID)
 	if errors.Is(err, store.ErrNotFound) {
+		if slices.Contains(p.Scopes, scopeAdminConfig) {
+			return store.Client{}, "", false, invalid("the %s scope can only be given to a client with the CLI", scopeAdminConfig)
+		}
 		c, secret, err = s.CreateClient(ctx, p)
 		return c, secret, err == nil, err
 	}
@@ -76,6 +93,9 @@ func (s *Service) PutClient(ctx context.Context, p CreateClientParams) (c store.
 	}
 	if p.Confidential == old.Public() {
 		return store.Client{}, "", false, invalid("the type of client %q (confidential or public) cannot be changed", p.ID)
+	}
+	if slices.Contains(p.Scopes, scopeAdminConfig) && !slices.Contains(old.Scopes, scopeAdminConfig) {
+		return store.Client{}, "", false, invalid("the %s scope can only be given to a client with the CLI", scopeAdminConfig)
 	}
 	nc, err := s.validateClient(ctx, p)
 	if err != nil {

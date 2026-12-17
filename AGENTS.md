@@ -68,7 +68,7 @@ All planned phases are built. Profile: authorization code + PKCE (S256 only); `c
 ### Endpoints
 
 - `/authorize`: exact redirect URI match, PKCE, login/consent, single-use auth codes (~60s). Redirects to `/login?next=...` when there is no session.
-- `/token`: `authorization_code`, `refresh_token` and `client_credentials` (confidential clients only, no refresh token, no ID token). Clients have an allowed-grants setting (migration 004). Client secrets are compared as constant-time SHA-256 hashes.
+- `/token`: `authorization_code`, `refresh_token` and `client_credentials` (confidential clients only, no refresh token, no ID token; it issues `admin:config` and the resource scopes the client lists, one resource per token, no `sub`, so service-to-service calls need no user). Clients have an allowed-grants setting (migration 004). Client secrets are compared as constant-time SHA-256 hashes.
   - Refresh tokens are issued only with the grant and `offline_access`; sliding 30-day lifetime. Replaying a code revokes the tokens it produced; replaying a rotated refresh token revokes the family. Refresh also revokes the family when the user no longer holds a granted scope or the client no longer lists it.
   - CORS on `/token` is derived from registered redirect URI origins (no `allowed_origins` column). Revisit if a client needs an origin that is not a redirect URI.
 - Discovery, `/jwks`, `/userinfo`, ID tokens.
@@ -96,7 +96,7 @@ All planned phases are built. Profile: authorization code + PKCE (S256 only); `c
 - `/admin/api/v1/...` (optionally on its own `KAPU_ADMIN_ADDR`), package `internal/admin`, docs in `docs/admin-api.md`. It is a resource server for the IdP's own access tokens and checks `admin:config` or `admin:users` per route. PUTs are idempotent with caller-chosen IDs. The Terraform provider and the admin web app live in separate repos.
 - `service.AuthenticateAdmin` verifies the token (audience `<issuer>/admin/api`) and re-checks that the client still exists and lists the scope, that `admin:config` has no `sub`, and that an `admin:users` subject is still an admin.
 - Resources and their roles are readable with either scope; clients only with `admin:config`; users only with `admin:users`.
-- `PutClient`/`PutResource` in `service/admin.go` are the PUT use cases. The client type is immutable; the built-in resource is read-only; a resource scope cannot be removed, nor its resource deleted, while a client lists it (it would degrade to a plain OIDC scope). Password reset ends the user's sessions, codes and refresh tokens. Admin users cannot be deleted via the API.
+- `PutClient`/`PutResource` in `service/admin.go` are the PUT use cases. `PutClient` never gives a client `admin:config` it lacks (only the CLI can), so the API cannot create admins. The client type is immutable; the built-in resource is read-only; a resource scope cannot be removed, nor its resource deleted, while a client lists it (it would degrade to a plain OIDC scope). Password reset ends the user's sessions, codes and refresh tokens. Admin users cannot be deleted via the API.
 
 ### Rate limiting
 
@@ -106,7 +106,7 @@ Only the login failure limiter lives in the app (it needs the username, which a 
 
 ### Known gaps
 
-- `client_credentials` only issues `admin:config`; machine clients cannot get tokens for other resources (needs client-level scope grants). Roles can only be assigned to users, not clients.
+- Machine clients get resource scopes by listing them (no roles for clients), so every client with a scope gets all of it. Finer rules such as "service A only for tenant X" would need client roles or claims. A deleted client or a removed scope keeps working until its token expires (10 minutes) at resource servers other than the admin API.
 - Admin API: no user edits (email, rename), no paging of lists, no key rotation endpoint.
 - Signing keys are not encrypted at rest.
 - `admin-user list|delete` are not built.

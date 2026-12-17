@@ -354,6 +354,59 @@ func TestTokenClientCredentials(t *testing.T) {
 	cc(url.Values{"client_id": {"app"}}, nil).wantError(t, 400, "unauthorized_client") // public client
 }
 
+// Service-to-service: a machine client holds the scopes of a resource and gets
+// a token for that resource's audience, without a user.
+func TestTokenClientCredentialsResourceScopes(t *testing.T) {
+	e := newTokenEnv(t)
+	ctx := context.Background()
+	svc := service.New(e.st, "http://localhost:8080")
+	for _, r := range []service.CreateResourceParams{
+		{ID: "billing", Audience: "https://billing.example.com", Scopes: []string{"billing:read", "billing:write"}},
+		{ID: "crm", Audience: "https://crm.example.com", Scopes: []string{"crm:read"}},
+	} {
+		if _, err := svc.CreateResource(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk := func(id string, scopes ...string) string {
+		_, secret, err := svc.CreateClient(ctx, service.CreateClientParams{ID: id, Scopes: scopes, Confidential: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret
+	}
+	one := mk("svc-billing", "billing:read", "billing:write")
+	multi := mk("svc-multi", "billing:read", "crm:read")
+	cc := func(scope, id, secret string) tokenReply {
+		f := url.Values{"grant_type": {"client_credentials"}}
+		if scope != "" {
+			f.Set("scope", scope)
+		}
+		return e.post(t, f, basic(id, secret))
+	}
+
+	r := cc("", "svc-billing", one)
+	if r.Code != 200 || r.str("scope") != "billing:read billing:write" || r.str("refresh_token") != "" || r.str("id_token") != "" {
+		t.Fatalf("all scopes: %d %v", r.Code, r.body)
+	}
+	_, c := e.verified(t, r.str("access_token"))
+	if c["aud"] != "https://billing.example.com" || c["client_id"] != "svc-billing" || c["sub"] != nil {
+		t.Errorf("claims: %v", c)
+	}
+	if r := cc("billing:read", "svc-billing", one); r.Code != 200 || r.str("scope") != "billing:read" {
+		t.Errorf("subset: %d %v", r.Code, r.body)
+	}
+	cc("crm:read", "svc-billing", one).wantError(t, 400, "invalid_scope")            // not listed by the client
+	cc("billing:read openid", "svc-billing", one).wantError(t, 400, "invalid_scope") // needs a user
+	cc("", "svc-multi", multi).wantError(t, 400, "invalid_scope")                    // ambiguous: two resources
+	cc("billing:read crm:read", "svc-multi", multi).wantError(t, 400, "invalid_scope")
+	if r := cc("crm:read", "svc-multi", multi); r.Code != 200 {
+		t.Fatalf("one resource of two: %d %v", r.Code, r.body)
+	} else if _, c := e.verified(t, r.str("access_token")); c["aud"] != "https://crm.example.com" {
+		t.Errorf("aud: %v", c["aud"])
+	}
+}
+
 func TestTokenCORS(t *testing.T) {
 	e := newTokenEnv(t)
 	pre := func(origin string) *httptest.ResponseRecorder {

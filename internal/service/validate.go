@@ -134,10 +134,19 @@ func validateScopes(in []string, confidential bool, isResourceScope func(string)
 	return out, nil
 }
 
-// machineOnly reports whether scopes are exactly admin:config: a client that
-// only uses client_credentials, with no user, ID token or redirect.
-func machineOnly(scopes []string) bool {
-	return len(scopes) == 1 && scopes[0] == scopeAdminConfig
+// machineOnly reports whether every scope is one client_credentials can issue
+// (admin:config or a resource scope): a client that only uses that grant, with
+// no user, ID token or redirect.
+func machineOnly(scopes []string, isMachineScope func(string) bool) bool {
+	if len(scopes) == 0 {
+		return false
+	}
+	for _, sc := range scopes {
+		if !isMachineScope(sc) {
+			return false
+		}
+	}
+	return true
 }
 
 // Grant types a client may be allowed to use at /token.
@@ -150,8 +159,8 @@ const (
 // defaultGrants is what a client gets when none are given: machine-only
 // clients use client_credentials, everything else the authorization code flow
 // (plus refresh tokens when it may ask for offline_access).
-func defaultGrants(scopes []string) []string {
-	if machineOnly(scopes) {
+func defaultGrants(scopes []string, isMachineScope func(string) bool) []string {
+	if machineOnly(scopes, isMachineScope) {
 		return []string{GrantClientCredentials}
 	}
 	g := []string{GrantAuthorizationCode}
@@ -162,12 +171,13 @@ func defaultGrants(scopes []string) []string {
 }
 
 // validateGrants checks and normalises grant types against the scopes and the
-// client type. client_credentials needs a secret and a machine scope (there is
-// no user to consent to anything else); authorization_code needs openid and
-// redirect URIs; refresh_token only makes sense with authorization_code.
-func validateGrants(in, scopes []string, confidential bool) ([]string, error) {
+// client type. client_credentials needs a secret and at least one machine scope
+// (admin:config or a resource scope; there is no user to consent to anything
+// else); authorization_code needs openid and redirect URIs; refresh_token only
+// makes sense with authorization_code.
+func validateGrants(in, scopes []string, confidential bool, isMachineScope func(string) bool) ([]string, error) {
 	if len(in) == 0 {
-		in = defaultGrants(scopes)
+		in = defaultGrants(scopes, isMachineScope)
 	}
 	seen := map[string]bool{}
 	var out []string
@@ -186,8 +196,8 @@ func validateGrants(in, scopes []string, confidential bool) ([]string, error) {
 		if !confidential {
 			return nil, invalid("grant client_credentials requires a confidential client")
 		}
-		if !slices.Contains(scopes, scopeAdminConfig) {
-			return nil, invalid("grant client_credentials requires the %s scope", scopeAdminConfig)
+		if !slices.ContainsFunc(scopes, isMachineScope) {
+			return nil, invalid("grant client_credentials requires %s or a scope defined by a resource", scopeAdminConfig)
 		}
 	}
 	if seen[GrantAuthorizationCode] && !slices.Contains(scopes, "openid") {

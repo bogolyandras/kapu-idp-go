@@ -178,6 +178,59 @@ func TestAdminScopes(t *testing.T) {
 	}
 }
 
+func TestMachineClientResourceScopes(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	if _, err := s.CreateResource(ctx, CreateResourceParams{ID: "billing", Audience: "https://billing.example.com", Scopes: []string{"billing:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	// A resource scope alone makes a machine client; no admin:config needed.
+	c, secret, err := s.CreateClient(ctx, CreateClientParams{ID: "svc", Scopes: []string{"billing:read"}, Confidential: true})
+	if err != nil || secret == "" || strings.Join(c.GrantTypes, " ") != "client_credentials" {
+		t.Fatalf("machine client: %+v %v", c, err)
+	}
+	for name, p := range map[string]CreateClientParams{
+		"public":                  {ID: "a", Scopes: []string{"billing:read"}, GrantTypes: []string{"client_credentials"}},
+		"admin:users only":        {ID: "b", Scopes: []string{"admin:users"}, GrantTypes: []string{"client_credentials"}, Confidential: true},
+		"oidc scopes only":        {ID: "c", Scopes: []string{"profile"}, GrantTypes: []string{"client_credentials"}, Confidential: true},
+		"redirect on machine one": {ID: "d", RedirectURIs: []string{"https://a.example.com/cb"}, Scopes: []string{"billing:read"}, Confidential: true},
+	} {
+		if _, _, err := s.CreateClient(ctx, p); !isValidation(err) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+
+	// The token carries the resource's audience and the client, but no user.
+	resp, err := s.ClientCredentials(ctx, c, "")
+	if err != nil || resp.Scope != "billing:read" || resp.IDToken != "" || resp.RefreshToken != "" {
+		t.Fatalf("ClientCredentials: %+v %v", resp, err)
+	}
+}
+
+// The admin API must not be able to create admins out of clients: admin:config
+// can be given only by the CLI (CreateClient), and the API keeps it where it is.
+func TestPutClientAdminConfigGuard(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	if _, _, _, err := s.PutClient(ctx, CreateClientParams{ID: "evil", Scopes: []string{"admin:config"}, Confidential: true}); !isValidation(err) {
+		t.Errorf("create with admin:config via PutClient: err = %v", err)
+	}
+	if _, _, err := s.CreateClient(ctx, CreateClientParams{ID: "terraform", Scopes: []string{"admin:config"}, Confidential: true}); err != nil {
+		t.Fatal(err)
+	}
+	// An existing admin:config client may be re-PUT (e.g. imported into Terraform).
+	if _, _, created, err := s.PutClient(ctx, CreateClientParams{ID: "terraform", Name: "TF", Scopes: []string{"admin:config"}, Confidential: true}); err != nil || created {
+		t.Errorf("re-PUT terraform: created=%v err=%v", created, err)
+	}
+	if _, _, _, err := s.PutClient(ctx, CreateClientParams{ID: "other", Scopes: []string{"openid"}, RedirectURIs: []string{"https://a.example.com/cb"}, Confidential: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Granting it to an existing client is refused too.
+	if _, _, _, err := s.PutClient(ctx, CreateClientParams{ID: "other", Scopes: []string{"openid", "admin:config"}, RedirectURIs: []string{"https://a.example.com/cb"}, Confidential: true}); !isValidation(err) {
+		t.Errorf("add admin:config to existing client: err = %v", err)
+	}
+}
+
 func TestClientGrants(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSvc(t)

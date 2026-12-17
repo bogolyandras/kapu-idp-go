@@ -203,12 +203,12 @@ func (s *Service) Refresh(ctx context.Context, c store.Client, token, scope stri
 	return resp, nil
 }
 
-// machineScopes are the scopes client_credentials may grant: those that need
-// no user.
-var machineScopes = []string{scopeAdminConfig}
-
 // ClientCredentials issues an access token to a confidential client acting on
-// its own behalf (RFC 6749 section 4.4): no refresh token, no ID token.
+// its own behalf (RFC 6749 section 4.4): no user, no refresh token, no ID token.
+// It may grant admin:config and the resource scopes the client lists; the OIDC
+// scopes and admin:users need a user. A token is for one resource, so a request
+// that spans two is invalid_scope, and a client that lists scopes of several
+// resources must say which one it wants.
 func (s *Service) ClientCredentials(ctx context.Context, c store.Client, scope string) (TokenResponse, error) {
 	if err := requireGrant(c, GrantClientCredentials); err != nil {
 		return TokenResponse{}, err
@@ -216,9 +216,13 @@ func (s *Service) ClientCredentials(ctx context.Context, c store.Client, scope s
 	if c.Public() { // cannot happen for a validated client; keep the invariant here too
 		return TokenResponse{}, oauthErr("unauthorized_client", "the client may not use this grant type")
 	}
+	owners, err := s.st.ScopeOwners(ctx)
+	if err != nil {
+		return TokenResponse{}, err
+	}
 	var allowed []string
-	for _, sc := range machineScopes {
-		if slices.Contains(c.Scopes, sc) {
+	for _, sc := range c.Scopes {
+		if _, ok := s.scopeAudience(owners, sc); ok && sc != scopeAdminUsers {
 			allowed = append(allowed, sc)
 		}
 	}
@@ -236,6 +240,19 @@ func (s *Service) ClientCredentials(ctx context.Context, c store.Client, scope s
 	}
 	if len(granted) == 0 {
 		return TokenResponse{}, oauthErr("invalid_scope", "no scope is available for this client")
+	}
+	var audiences []string
+	for _, sc := range granted {
+		a, _ := s.scopeAudience(owners, sc)
+		if !slices.Contains(audiences, a) {
+			audiences = append(audiences, a)
+		}
+	}
+	if len(audiences) > 1 {
+		if scope == "" {
+			return TokenResponse{}, oauthErr("invalid_scope", "the client has scopes of several resources; request the scope of one")
+		}
+		return TokenResponse{}, oauthErr("invalid_scope", "the requested scopes belong to more than one resource")
 	}
 	slices.Sort(granted)
 	tok, err := s.mintAccessToken(ctx, "", c.ID, strings.Join(granted, " "))

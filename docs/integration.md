@@ -36,7 +36,7 @@ Rules (**stable**):
 - Redirect URIs are compared by **exact string match**. No wildcards, no fragments, no credentials in the URL. Must be `https`, except `http` for `localhost`, `127.0.0.1` and `::1`.
 - Scopes a client may request: `openid` (required for the browser flow), `profile`, `email`, `offline_access`, `admin:config`, `admin:users`.
 - `admin:config` only for confidential clients. `admin:users` only reaches users who are admins.
-- Grants are derived from the scopes: `offline_access` adds `refresh_token`; a client whose only scope is `admin:config` gets `client_credentials`. An operator can override with `--grants`.
+- Grants are derived from the scopes: `offline_access` adds `refresh_token`; a client whose scopes are only `admin:config` and resource scopes gets `client_credentials`. An operator can override with `--grants`.
 
 ## Browser flow (authorization code + PKCE)
 
@@ -131,7 +131,7 @@ Use one method only. Combining them, or sending mismatched IDs, is `invalid_requ
 |---|---|---|
 | `authorization_code` | `code`, `redirect_uri` (same as in `/authorize`), `code_verifier` | access token, plus refresh token if allowed |
 | `refresh_token` | `refresh_token`, optional `scope` (may only narrow) | new access token **and a new refresh token** |
-| `client_credentials` | optional `scope` | access token only (confidential clients; `admin:config`) |
+| `client_credentials` | optional `scope` | access token only (confidential clients; `admin:config` or the resource scopes the client lists, one resource per token) |
 
 ### Refresh tokens: rotate on every use
 
@@ -181,7 +181,8 @@ No refresh token and no ID token: request a new access token when it expires (10
 | `openid` | browser flow | Required to start the browser flow. |
 | `profile`, `email` | browser flow | Accepted and recorded. They have **no effect yet** (no ID token or `/userinfo`). |
 | `offline_access` | browser flow | Allows a refresh token. |
-| `admin:config` | confidential machine clients | Reserved for the admin API (manage clients and resources). |
+| `admin:config` | confidential machine clients | Reserved for the admin API (manage clients and resources). Only the CLI can give it to a client; the admin API cannot. |
+| resource scopes (e.g. `billing:read`) | users with a role, or confidential machine clients | Defined by a resource. A machine client lists them and gets them from `client_credentials`; the token has no `sub`. |
 | `admin:users` | admin users via the admin app | Reserved for the admin API (manage users). Only issued to users marked admin. |
 
 ## What is not built yet

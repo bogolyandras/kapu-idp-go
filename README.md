@@ -33,8 +33,8 @@ kapu-idp-go admin-user add --username alice --email alice@example.com
 # and are matched exactly. Confidential clients get a generated secret, shown once.
 kapu-idp-go client add --id my-app --redirect-uri https://app.example.com/callback \
     --scope "openid profile email"        # add --public for a PKCE-only client without a secret
-# Grants default from the scopes (offline_access adds refresh_token, admin:config alone means
-# client_credentials); override with --grants "authorization_code refresh_token".
+# Grants default from the scopes (offline_access adds refresh_token; only admin:config and resource
+# scopes, e.g. billing:read, mean client_credentials); override with --grants "authorization_code refresh_token".
 kapu-idp-go client list
 kapu-idp-go client delete my-app
 
@@ -63,7 +63,7 @@ For building a client against this API, see [docs/integration.md](docs/integrati
 
 - `authorization_code`: needs `code`, the exact `redirect_uri` of the authorize request and the PKCE `code_verifier`. A code works once; replaying it revokes the refresh tokens issued from it.
 - `refresh_token`: issued only when the client has the grant and the code carried `offline_access`. Every use rotates the token (30 days, sliding). Presenting an already-rotated token revokes the whole family. `scope` may narrow, never widen. Refreshing is re-checked against the current state: the token stops working (`invalid_grant`, family revoked) if the user is no longer an admin or lost the role behind a scope, or if the client no longer lists that scope.
-- `client_credentials`: confidential clients with the grant, `admin:config` only, no refresh token and no ID token.
+- `client_credentials`: confidential clients with the grant. Grants `admin:config` and the resource scopes the client lists (not `openid`, `admin:users` or other user scopes), no refresh token and no ID token. The token has `client_id` and no `sub`, and `aud` is the resource. It is for one resource, so a request that spans two is `invalid_scope`; a client that lists scopes of several resources must send `scope`. Without `scope` it gets everything it lists. A resource server tells machine callers by the missing `sub`.
 
 Responses are `Cache-Control: no-store`; errors are the RFC 6749 JSON (`invalid_client` is 401). Access tokens last 10 minutes.
 
