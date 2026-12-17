@@ -20,7 +20,7 @@ const Usage = `usage: kapu-idp-go [command]
 With no command the server starts. Commands:
 
   admin-user add --username <name> --email <email>
-  client add --id <id> --redirect-uri <uri>... [--name <n>] [--scope "openid profile"] [--public]
+  client add --id <id> --redirect-uri <uri>... [--name <n>] [--scope "openid profile"] [--grants "authorization_code refresh_token"] [--public]
   client list
   client delete <id>
 `
@@ -124,6 +124,7 @@ func (c *CLI) clientAdd(ctx context.Context, args []string) error {
 	id := fs.String("id", "", "client ID (chosen by you)")
 	name := fs.String("name", "", "display name (default: the ID)")
 	scope := fs.String("scope", "openid profile email", "space-separated scopes the client may request")
+	grants := fs.String("grants", "", "space-separated grant types (default: derived from the scopes)")
 	public := fs.Bool("public", false, "public client without a secret (PKCE only)")
 	var uris stringList
 	fs.Var(&uris, "redirect-uri", "allowed redirect URI, exact match (repeatable)")
@@ -134,7 +135,7 @@ func (c *CLI) clientAdd(ctx context.Context, args []string) error {
 		return errors.New("client add requires --id (and at least one --redirect-uri unless the only scope is admin:config)")
 	}
 	cl, secret, err := c.Svc.CreateClient(ctx, service.CreateClientParams{
-		ID: *id, Name: *name, RedirectURIs: uris, Scopes: strings.Fields(*scope), Confidential: !*public,
+		ID: *id, Name: *name, RedirectURIs: uris, Scopes: strings.Fields(*scope), GrantTypes: strings.Fields(*grants), Confidential: !*public,
 	})
 	if err != nil {
 		return err
@@ -155,13 +156,13 @@ func (c *CLI) clientList(ctx context.Context, args []string) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(c.Out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTYPE\tSCOPES\tREDIRECT URIS")
+	fmt.Fprintln(tw, "ID\tTYPE\tSCOPES\tGRANTS\tREDIRECT URIS")
 	for _, cl := range clients {
 		typ := "confidential"
 		if cl.Public() {
 			typ = "public"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", cl.ID, typ, strings.Join(cl.Scopes, " "), strings.Join(cl.RedirectURIs, ", "))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", cl.ID, typ, strings.Join(cl.Scopes, " "), strings.Join(cl.GrantTypes, " "), strings.Join(cl.RedirectURIs, ", "))
 	}
 	return tw.Flush()
 }

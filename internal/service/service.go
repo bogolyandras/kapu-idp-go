@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"kapu-idp-go/internal/crypto"
@@ -103,7 +104,8 @@ type CreateClientParams struct {
 	ID           string
 	Name         string // defaults to ID
 	RedirectURIs []string
-	Scopes       []string // must include "openid", except for a machine-only admin:config client
+	Scopes       []string // must include "openid" for the authorization code flow
+	GrantTypes   []string // default: derived from the scopes (see defaultGrants)
 	Confidential bool     // true: a client secret is generated
 }
 
@@ -123,16 +125,20 @@ func (s *Service) CreateClient(ctx context.Context, p CreateClientParams) (store
 	if err != nil {
 		return store.Client{}, "", err
 	}
+	grants, err := validateGrants(p.GrantTypes, scopes, p.Confidential)
+	if err != nil {
+		return store.Client{}, "", err
+	}
 	var uris []string
-	if !machineOnly(scopes) { // machine-only clients have no browser flow
+	if slices.Contains(grants, GrantAuthorizationCode) { // clients without that grant have no browser flow
 		if uris, err = validateRedirectURIs(p.RedirectURIs); err != nil {
 			return store.Client{}, "", err
 		}
 	} else if len(p.RedirectURIs) > 0 {
-		return store.Client{}, "", invalid("a machine-only client must not have redirect URIs")
+		return store.Client{}, "", invalid("a client without the authorization_code grant must not have redirect URIs")
 	}
 
-	c := store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, RedirectURIs: uris}
+	c := store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, GrantTypes: grants, RedirectURIs: uris}
 	var secret string
 	if p.Confidential {
 		if secret, err = crypto.RandomToken(32); err != nil {

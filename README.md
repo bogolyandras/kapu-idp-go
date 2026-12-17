@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phases 1 to 3 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), and CLI commands to manage admin users and clients. The remaining OAuth/OIDC endpoints (`/token`, ...) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Early stage. Phases 1 to 4 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, and the `/token` endpoint. Access tokens are still random placeholders and no ID token is issued until phase 5 (signed JWTs, discovery, JWKS, `/userinfo`); the remaining OAuth/OIDC endpoints are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -33,6 +33,8 @@ kapu-idp-go admin-user add --username alice --email alice@example.com
 # and are matched exactly. Confidential clients get a generated secret, shown once.
 kapu-idp-go client add --id my-app --redirect-uri https://app.example.com/callback \
     --scope "openid profile email"        # add --public for a PKCE-only client without a secret
+# Grants default from the scopes (offline_access adds refresh_token, admin:config alone means
+# client_credentials); override with --grants "authorization_code refresh_token".
 kapu-idp-go client list
 kapu-idp-go client delete my-app
 
@@ -41,7 +43,7 @@ kapu-idp-go client delete my-app
 kapu-idp-go client add --id terraform --scope admin:config
 ```
 
-Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `admin:config` and `admin:users`. `admin:config` (manage clients and resources) is for confidential machine clients and needs no `openid`; `admin:users` (manage users) is for the separate admin web app. There is no admin UI in this server: administration happens in another app that signs in through this IdP. The token and admin API endpoints are not built yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `admin:config` and `admin:users`. `admin:config` (manage clients and resources) is for confidential machine clients and needs no `openid`; `admin:users` (manage users) is for the separate admin web app. There is no admin UI in this server: administration happens in another app that signs in through this IdP. The admin API is not built yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Login
 
@@ -51,7 +53,19 @@ Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `a
 
 `GET /authorize` starts the authorization code flow. Required parameters: `client_id`, `redirect_uri` (exact match against the client's registered URIs), `response_type=code`, `scope` (must include `openid` and only scopes the client may request), `code_challenge` and `code_challenge_method=S256`. PKCE is mandatory for every client, public or confidential; `plain` is rejected. `state` and `nonce` are passed through. Also supported: `prompt=none|login` and `max_age`. Not supported: request objects, `response_mode` other than `query`, consent (all clients are first-party and registered by an admin).
 
-An unknown client or unregistered redirect URI shows an error page and never redirects. Every other error is sent to the redirect URI as `error=...&state=...`. Without a session the browser is sent to `/login?next=...` and back. The code is single-use, valid for 60 seconds and stored only as a hash. Redeeming it needs `/token`, which is not built yet.
+An unknown client or unregistered redirect URI shows an error page and never redirects. Every other error is sent to the redirect URI as `error=...&state=...`. Without a session the browser is sent to `/login?next=...` and back. The code is single-use, valid for 60 seconds and stored only as a hash. Redeeming it needs `/token`.
+
+## Token endpoint
+
+`POST /token` (form-encoded body; parameters in the URL query are ignored). Clients authenticate with HTTP Basic (`client_secret_basic`) or `client_id` + `client_secret` in the body (`client_secret_post`); public clients send only `client_id`. Each client has an allowed-grants list (`authorization_code`, `refresh_token`, `client_credentials`) and gets `unauthorized_client` for any other.
+
+- `authorization_code`: needs `code`, the exact `redirect_uri` of the authorize request and the PKCE `code_verifier`. A code works once; replaying it revokes the refresh tokens issued from it.
+- `refresh_token`: issued only when the client has the grant and the code carried `offline_access`. Every use rotates the token (30 days, sliding). Presenting an already-rotated token revokes the whole family. `scope` may narrow, never widen. Admin-scoped tokens stop refreshing if the user is no longer an admin.
+- `client_credentials`: confidential clients with the grant, `admin:config` only, no refresh token and no ID token.
+
+Responses are `Cache-Control: no-store`; errors are the RFC 6749 JSON (`invalid_client` is 401). Access tokens last 10 minutes. **Interim:** access tokens are random strings that nothing validates and no `id_token` is returned yet; phase 5 replaces them with signed JWTs.
+
+CORS: `OPTIONS /token` answers preflights for the origin of any registered redirect URI, and a `/token` response carries `Access-Control-Allow-Origin` only for the authenticated client's own redirect URI origins (no credentials, never `*`). Machine clients get no CORS headers.
 
 ## Configuration
 

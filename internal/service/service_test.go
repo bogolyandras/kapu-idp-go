@@ -177,3 +177,39 @@ func TestAdminScopes(t *testing.T) {
 		}
 	}
 }
+
+func TestClientGrants(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	ok := []string{"https://a.example.com/cb"}
+
+	for name, tc := range map[string]struct {
+		p    CreateClientParams
+		want string
+	}{
+		"default web":     {CreateClientParams{ID: "a", RedirectURIs: ok, Scopes: []string{"openid"}}, "authorization_code"},
+		"offline":         {CreateClientParams{ID: "b", RedirectURIs: ok, Scopes: []string{"openid", "offline_access"}}, "authorization_code refresh_token"},
+		"machine":         {CreateClientParams{ID: "c", Scopes: []string{"admin:config"}, Confidential: true}, "client_credentials"},
+		"explicit both":   {CreateClientParams{ID: "d", RedirectURIs: ok, Scopes: []string{"openid", "admin:config"}, GrantTypes: []string{"client_credentials", "authorization_code"}, Confidential: true}, "authorization_code client_credentials"},
+		"explicit narrow": {CreateClientParams{ID: "e", RedirectURIs: ok, Scopes: []string{"openid", "offline_access"}, GrantTypes: []string{"authorization_code"}}, "authorization_code"},
+	} {
+		c, _, err := s.CreateClient(ctx, tc.p)
+		if err != nil || strings.Join(c.GrantTypes, " ") != tc.want {
+			t.Errorf("%s: grants = %v, err = %v; want %q", name, c.GrantTypes, err, tc.want)
+		}
+	}
+
+	for name, p := range map[string]CreateClientParams{
+		"unknown grant":                 {ID: "f", RedirectURIs: ok, Scopes: []string{"openid"}, GrantTypes: []string{"password"}},
+		"public client_credentials":     {ID: "g", Scopes: []string{"admin:config"}, GrantTypes: []string{"client_credentials"}},
+		"client_credentials no scope":   {ID: "h", Scopes: []string{"openid"}, GrantTypes: []string{"client_credentials"}, Confidential: true},
+		"refresh without code":          {ID: "i", Scopes: []string{"admin:config", "offline_access"}, GrantTypes: []string{"refresh_token", "client_credentials"}, Confidential: true},
+		"refresh without offline":       {ID: "j", RedirectURIs: ok, Scopes: []string{"openid"}, GrantTypes: []string{"authorization_code", "refresh_token"}},
+		"code without redirect":         {ID: "k", Scopes: []string{"openid"}},
+		"machine client with redirects": {ID: "l", RedirectURIs: ok, Scopes: []string{"admin:config"}, Confidential: true},
+	} {
+		if _, _, err := s.CreateClient(ctx, p); !isValidation(err) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}

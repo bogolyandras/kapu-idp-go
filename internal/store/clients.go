@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -14,6 +15,7 @@ type Client struct {
 	Name         string
 	SecretHash   string // empty for public clients
 	Scopes       []string
+	GrantTypes   []string // authorization_code, refresh_token, client_credentials
 	RedirectURIs []string
 	CreatedAt    time.Time
 }
@@ -36,8 +38,8 @@ func (s *Store) CreateClient(ctx context.Context, c Client) (Client, error) {
 	}
 	now := time.Now().UTC().Unix()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO clients (id, name, secret_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?)`,
-		c.ID, c.Name, secret, strings.Join(c.Scopes, " "), now); err != nil {
+		`INSERT INTO clients (id, name, secret_hash, scopes, grant_types, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Name, secret, strings.Join(c.Scopes, " "), strings.Join(c.GrantTypes, " "), now); err != nil {
 		if isConflict(err) {
 			return Client{}, ErrConflict
 		}
@@ -62,11 +64,11 @@ func (s *Store) CreateClient(ctx context.Context, c Client) (Client, error) {
 func (s *Store) ClientByID(ctx context.Context, id string) (Client, error) {
 	var c Client
 	var secret sql.NullString
-	var scopes string
+	var scopes, grants string
 	var created int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, secret_hash, scopes, created_at FROM clients WHERE id = ?`, id).
-		Scan(&c.ID, &c.Name, &secret, &scopes, &created)
+		`SELECT id, name, secret_hash, scopes, grant_types, created_at FROM clients WHERE id = ?`, id).
+		Scan(&c.ID, &c.Name, &secret, &scopes, &grants, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Client{}, ErrNotFound
 	}
@@ -75,6 +77,7 @@ func (s *Store) ClientByID(ctx context.Context, id string) (Client, error) {
 	}
 	c.SecretHash = secret.String
 	c.Scopes = strings.Fields(scopes)
+	c.GrantTypes = strings.Fields(grants)
 	c.CreatedAt = time.Unix(created, 0).UTC()
 	c.RedirectURIs, err = s.redirectURIs(ctx, id)
 	return c, err
@@ -141,4 +144,18 @@ func (s *Store) redirectURIs(ctx context.Context, clientID string) ([]string, er
 		uris = append(uris, u)
 	}
 	return uris, rows.Err()
+}
+
+// HasGrant reports whether the client may use the given grant type.
+func (c Client) HasGrant(g string) bool { return slices.Contains(c.GrantTypes, g) }
+
+// OriginAllowed reports whether origin (scheme://host[:port]) is the origin of
+// any registered redirect URI. It decides which browser apps may call /token
+// cross-origin.
+func (s *Store) OriginAllowed(ctx context.Context, origin string) (bool, error) {
+	var ok bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM client_redirect_uris
+		                WHERE uri = ?1 OR substr(uri, 1, length(?1) + 1) = ?1 || '/')`, origin).Scan(&ok)
+	return ok, err
 }

@@ -33,6 +33,8 @@ func NewHandler(st *store.Store, svc *service.Service, secureCookies bool) http.
 	mux.HandleFunc("POST /login", s.loginSubmit)
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("GET /authorize", s.authorize)
+	mux.HandleFunc("POST /token", s.token)
+	mux.HandleFunc("OPTIONS /token", s.tokenPreflight)
 	return securityHeaders(mux)
 }
 

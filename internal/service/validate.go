@@ -4,6 +4,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -111,9 +112,8 @@ var knownScopes = map[string]bool{
 	scopeAdminConfig: true, scopeAdminUsers: true,
 }
 
-// validateScopes checks scopes against the known set. openid is required
-// unless the client only ever gets admin:config through client_credentials,
-// which has no user and so no ID token.
+// validateScopes checks scopes against the known set. Whether openid is
+// required depends on the grants and is checked by validateGrants.
 func validateScopes(in []string, confidential bool) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
@@ -129,10 +129,6 @@ func validateScopes(in []string, confidential bool) ([]string, error) {
 	if seen[scopeAdminConfig] && !confidential {
 		return nil, invalid("scope %s requires a confidential client", scopeAdminConfig)
 	}
-	machineOnly := machineOnly(out)
-	if !seen["openid"] && !machineOnly {
-		return nil, invalid("scopes must include openid")
-	}
 	sort.Strings(out)
 	return out, nil
 }
@@ -141,4 +137,70 @@ func validateScopes(in []string, confidential bool) ([]string, error) {
 // only uses client_credentials, with no user, ID token or redirect.
 func machineOnly(scopes []string) bool {
 	return len(scopes) == 1 && scopes[0] == scopeAdminConfig
+}
+
+// Grant types a client may be allowed to use at /token.
+const (
+	GrantAuthorizationCode = "authorization_code"
+	GrantRefreshToken      = "refresh_token"
+	GrantClientCredentials = "client_credentials"
+)
+
+// defaultGrants is what a client gets when none are given: machine-only
+// clients use client_credentials, everything else the authorization code flow
+// (plus refresh tokens when it may ask for offline_access).
+func defaultGrants(scopes []string) []string {
+	if machineOnly(scopes) {
+		return []string{GrantClientCredentials}
+	}
+	g := []string{GrantAuthorizationCode}
+	if slices.Contains(scopes, "offline_access") {
+		g = append(g, GrantRefreshToken)
+	}
+	return g
+}
+
+// validateGrants checks and normalises grant types against the scopes and the
+// client type. client_credentials needs a secret and a machine scope (there is
+// no user to consent to anything else); authorization_code needs openid and
+// redirect URIs; refresh_token only makes sense with authorization_code.
+func validateGrants(in, scopes []string, confidential bool) ([]string, error) {
+	if len(in) == 0 {
+		in = defaultGrants(scopes)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, g := range in {
+		switch g {
+		case GrantAuthorizationCode, GrantRefreshToken, GrantClientCredentials:
+		default:
+			return nil, invalid("unknown grant type %q (allowed: authorization_code, refresh_token, client_credentials)", g)
+		}
+		if !seen[g] {
+			seen[g] = true
+			out = append(out, g)
+		}
+	}
+	if seen[GrantClientCredentials] {
+		if !confidential {
+			return nil, invalid("grant client_credentials requires a confidential client")
+		}
+		if !slices.Contains(scopes, scopeAdminConfig) {
+			return nil, invalid("grant client_credentials requires the %s scope", scopeAdminConfig)
+		}
+	}
+	if seen[GrantAuthorizationCode] && !slices.Contains(scopes, "openid") {
+		return nil, invalid("scopes must include openid for the authorization_code grant")
+	}
+	if seen[GrantRefreshToken] && !seen[GrantAuthorizationCode] {
+		return nil, invalid("grant refresh_token requires authorization_code")
+	}
+	if seen[GrantRefreshToken] && !slices.Contains(scopes, "offline_access") {
+		return nil, invalid("grant refresh_token requires the offline_access scope")
+	}
+	if !seen[GrantAuthorizationCode] && !seen[GrantClientCredentials] {
+		return nil, invalid("at least one of authorization_code or client_credentials is required")
+	}
+	slices.Sort(out)
+	return out, nil
 }
