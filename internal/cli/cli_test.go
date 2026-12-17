@@ -25,7 +25,7 @@ func TestCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	svc := service.New(st)
+	svc := service.New(st, "http://localhost:8080")
 
 	code, out, errs := run(t, svc, "admin-user", "add", "--username", "alice", "--email", "alice@example.com")
 	if code != 0 || !strings.Contains(out, "created admin user alice") {

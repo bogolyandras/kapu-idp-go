@@ -34,11 +34,17 @@ func invalid(format string, args ...any) error {
 
 // Service implements the use cases on top of the store.
 type Service struct {
-	st *store.Store
+	st     *store.Store
+	issuer string
+	keys   keyring
 }
 
-// New returns a Service backed by st.
-func New(st *store.Store) *Service { return &Service{st: st} }
+// New returns a Service backed by st. issuer is the public base URL (the "iss"
+// of every token), without a trailing slash.
+func New(st *store.Store, issuer string) *Service { return &Service{st: st, issuer: issuer} }
+
+// Issuer returns the issuer URL.
+func (s *Service) Issuer() string { return s.issuer }
 
 // CreateUserParams are the inputs of CreateUser.
 type CreateUserParams struct {

@@ -1,0 +1,144 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"kapu-idp-go/internal/crypto"
+	"kapu-idp-go/internal/store"
+)
+
+// ErrInvalidToken is the only failure VerifyAccessToken reports, whatever was
+// wrong with the token.
+var ErrInvalidToken = errors.New("invalid access token")
+
+// accessTokenType is the JOSE "typ" of access tokens (RFC 9068). ID tokens have
+// no such type, so one cannot be replayed as the other.
+const accessTokenType = "at+jwt"
+
+// clockSkew is the leeway allowed when checking exp and iat.
+const clockSkew = 30 * time.Second
+
+func (s *Service) sign(ctx context.Context, typ string, claims jwt.MapClaims) (string, error) {
+	k, err := s.activeKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	tok.Header["kid"] = k.kid
+	tok.Header["typ"] = typ
+	return tok.SignedString(k.priv)
+}
+
+// mintAccessToken signs an access token. userID is empty for machine tokens,
+// which carry client_id only. Until phase 6 derives the audience from
+// resources, aud is the issuer itself (the IdP serves /userinfo).
+func (s *Service) mintAccessToken(ctx context.Context, userID, clientID, scope string) (string, error) {
+	jti, err := crypto.RandomToken(16)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
+	claims := jwt.MapClaims{
+		"iss":       s.issuer,
+		"aud":       s.issuer,
+		"client_id": clientID,
+		"scope":     scope,
+		"iat":       now.Unix(),
+		"exp":       now.Add(AccessTokenTTL).Unix(),
+		"jti":       jti,
+	}
+	if userID != "" {
+		claims["sub"] = userID
+	}
+	return s.sign(ctx, accessTokenType, claims)
+}
+
+// mintIDToken signs an ID token for clientID. nonce is empty when there was none
+// (refresh responses).
+func (s *Service) mintIDToken(ctx context.Context, userID, clientID string, authTime time.Time, nonce string) (string, error) {
+	now := time.Now().UTC()
+	claims := jwt.MapClaims{
+		"iss":       s.issuer,
+		"sub":       userID,
+		"aud":       clientID,
+		"iat":       now.Unix(),
+		"exp":       now.Add(AccessTokenTTL).Unix(),
+		"auth_time": authTime.Unix(),
+	}
+	if nonce != "" {
+		claims["nonce"] = nonce
+	}
+	return s.sign(ctx, "JWT", claims)
+}
+
+// AccessClaims are the verified claims of an access token.
+type AccessClaims struct {
+	Subject  string // empty for machine tokens
+	ClientID string
+	Scopes   []string
+}
+
+// VerifyAccessToken checks the signature (ES256 only, against our own keys),
+// the type, issuer, audience and expiry of an access token issued by this IdP.
+func (s *Service) VerifyAccessToken(ctx context.Context, raw string) (AccessClaims, error) {
+	var claims jwt.MapClaims
+	tok, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) {
+		kid, _ := t.Header["kid"].(string)
+		if kid == "" {
+			return nil, errors.New("no kid")
+		}
+		return s.publicKey(ctx, kid)
+	},
+		jwt.WithValidMethods([]string{SigningAlg}),
+		jwt.WithIssuer(s.issuer),
+		jwt.WithAudience(s.issuer),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithLeeway(clockSkew),
+	)
+	if err != nil || !tok.Valid || tok.Header["typ"] != accessTokenType {
+		return AccessClaims{}, ErrInvalidToken
+	}
+	clientID, _ := claims["client_id"].(string)
+	if clientID == "" {
+		return AccessClaims{}, ErrInvalidToken
+	}
+	sub, _ := claims["sub"].(string)
+	scope, _ := claims["scope"].(string)
+	return AccessClaims{Subject: sub, ClientID: clientID, Scopes: strings.Fields(scope)}, nil
+}
+
+// UserInfo is the user behind a verified access token, plus the token's client
+// and scopes so the caller can release only the claims the scopes allow.
+type UserInfo struct {
+	User     store.User
+	ClientID string
+	Scopes   []string
+}
+
+// UserInfo resolves an access token to its user. Machine tokens, tokens without
+// the openid scope and tokens of deleted users are all ErrInvalidToken.
+func (s *Service) UserInfo(ctx context.Context, raw string) (UserInfo, error) {
+	c, err := s.VerifyAccessToken(ctx, raw)
+	if err != nil {
+		return UserInfo{}, err
+	}
+	if c.Subject == "" || !slices.Contains(c.Scopes, "openid") {
+		return UserInfo{}, ErrInvalidToken
+	}
+	u, err := s.st.UserByID(ctx, c.Subject)
+	if errors.Is(err, store.ErrNotFound) {
+		return UserInfo{}, ErrInvalidToken
+	}
+	if err != nil {
+		return UserInfo{}, fmt.Errorf("userinfo: %w", err)
+	}
+	return UserInfo{User: u, ClientID: c.ClientID, Scopes: c.Scopes}, nil
+}

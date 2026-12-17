@@ -23,7 +23,7 @@ func newTestServer(t *testing.T, secure bool) (http.Handler, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := service.New(st)
+	svc := service.New(st, "http://localhost:8080")
 	if _, err := svc.CreateUser(context.Background(), service.CreateUserParams{
 		Username: "alice", Email: "alice@example.com", Password: testPassword, IsAdmin: true,
 	}); err != nil {

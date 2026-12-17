@@ -38,7 +38,7 @@ func newTokenEnv(t *testing.T) *tokenEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := service.New(st)
+	svc := service.New(st, "http://localhost:8080")
 	u, err := svc.CreateUser(ctx, service.CreateUserParams{Username: "alice", Email: "alice@example.com", Password: testPassword, IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
@@ -303,7 +303,7 @@ func TestTokenRefreshRotation(t *testing.T) {
 func TestTokenRefreshDemotedAdmin(t *testing.T) {
 	ctx := context.Background()
 	e := newTokenEnv(t)
-	svc := service.New(e.st)
+	svc := service.New(e.st, "http://localhost:8080")
 	if _, _, err := svc.CreateClient(ctx, service.CreateClientParams{
 		ID: "adminapp", RedirectURIs: []string{testRedirect}, Scopes: []string{"openid", "admin:users", "offline_access"},
 	}); err != nil {

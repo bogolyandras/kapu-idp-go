@@ -35,7 +35,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
-	svc := service.New(st)
+	svc := service.New(st, cfg.Issuer)
 
 	if len(os.Args) > 1 {
 		if !cli.IsCommand(os.Args[1]) {

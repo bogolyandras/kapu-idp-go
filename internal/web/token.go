@@ -87,6 +87,9 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	if resp.RefreshToken != "" {
 		body["refresh_token"] = resp.RefreshToken
 	}
+	if resp.IDToken != "" {
+		body["id_token"] = resp.IDToken
+	}
 	h.Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		log.Printf("token response: %v", err)
@@ -162,32 +165,35 @@ func (s *Server) setCORS(w http.ResponseWriter, r *http.Request, c store.Client)
 	}
 }
 
-// tokenPreflight answers the CORS preflight for /token. It carries no client
-// identity, so any origin of any registered redirect URI is accepted here; the
-// actual response is then restricted to the authenticated client's own origins.
-func (s *Server) tokenPreflight(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	h.Add("Vary", "Origin")
-	origin := r.Header.Get("Origin")
-	if origin == "" || origin == "null" || strings.ContainsAny(origin, " ,") {
-		w.WriteHeader(http.StatusForbidden)
-		return
+// preflight answers the CORS preflight for /token and /userinfo. It carries no
+// client identity, so any origin of any registered redirect URI is accepted
+// here; the actual response is then restricted to the authenticated client's
+// own origins.
+func (s *Server) preflight(methods string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Add("Vary", "Origin")
+		origin := r.Header.Get("Origin")
+		if origin == "" || origin == "null" || strings.ContainsAny(origin, " ,") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		ok, err := s.st.OriginAllowed(r.Context(), origin)
+		if err != nil {
+			log.Printf("origin lookup: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Access-Control-Allow-Methods", methods)
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		h.Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
 	}
-	ok, err := s.st.OriginAllowed(r.Context(), origin)
-	if err != nil {
-		log.Printf("origin lookup: %v", err)
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
-	if !ok {
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-	h.Set("Access-Control-Allow-Origin", origin)
-	h.Set("Access-Control-Allow-Methods", "POST")
-	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-	h.Set("Access-Control-Max-Age", "600")
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // originOf returns scheme://host[:port] of an absolute URL, or "".

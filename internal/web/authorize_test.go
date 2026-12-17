@@ -56,7 +56,7 @@ func newAuthzServer(t *testing.T) (http.Handler, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	svc := service.New(st)
+	svc := service.New(st, "http://localhost:8080")
 	if _, err := svc.CreateUser(ctx, service.CreateUserParams{
 		Username: "alice", Email: "alice@example.com", Password: testPassword, IsAdmin: true,
 	}); err != nil {
@@ -280,7 +280,7 @@ func TestAuthorizeForcedReauthentication(t *testing.T) {
 
 func TestAuthorizeAdminUsersScopeNeedsAdmin(t *testing.T) {
 	h, st := newTestServer(t, false)
-	svc := service.New(st)
+	svc := service.New(st, "http://localhost:8080")
 	ctx := context.Background()
 	if _, _, err := svc.CreateClient(ctx, service.CreateClientParams{
 		ID: "adminapp", RedirectURIs: []string{testRedirect}, Scopes: []string{"openid", "admin:users"},
@@ -308,7 +308,7 @@ func TestAuthorizeAdminUsersScopeNeedsAdmin(t *testing.T) {
 
 func TestAuthorizeKeepsExistingRedirectQuery(t *testing.T) {
 	h, st := newTestServer(t, false)
-	if _, _, err := service.New(st).CreateClient(context.Background(), service.CreateClientParams{
+	if _, _, err := service.New(st, "http://localhost:8080").CreateClient(context.Background(), service.CreateClientParams{
 		ID: "app", RedirectURIs: []string{"http://localhost:3000/cb?tenant=a"}, Scopes: []string{"openid"},
 	}); err != nil {
 		t.Fatal(err)

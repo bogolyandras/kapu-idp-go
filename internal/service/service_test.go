@@ -17,7 +17,7 @@ func newSvc(t *testing.T) (*Service, *store.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New(st), st
+	return New(st, "http://localhost:8080"), st
 }
 
 func isValidation(err error) bool {

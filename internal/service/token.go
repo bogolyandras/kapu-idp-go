@@ -39,7 +39,8 @@ var errInvalidGrant = oauthErr("invalid_grant", "the grant is invalid, expired o
 // TokenResponse is the body of a successful /token response.
 type TokenResponse struct {
 	AccessToken  string
-	ExpiresIn    int // seconds
+	IDToken      string // empty for client_credentials
+	ExpiresIn    int    // seconds
 	RefreshToken string
 	Scope        string
 }
@@ -116,7 +117,10 @@ func (s *Service) ExchangeCode(ctx context.Context, c store.Client, code, redire
 	}
 
 	resp := TokenResponse{ExpiresIn: int(AccessTokenTTL / time.Second), Scope: ac.Scope}
-	if resp.AccessToken, err = s.mintAccessToken(); err != nil {
+	if resp.AccessToken, err = s.mintAccessToken(ctx, ac.UserID, c.ID, ac.Scope); err != nil {
+		return TokenResponse{}, err
+	}
+	if resp.IDToken, err = s.mintIDToken(ctx, ac.UserID, c.ID, ac.AuthTime, ac.Nonce); err != nil {
 		return TokenResponse{}, err
 	}
 	if c.HasGrant(GrantRefreshToken) && slices.Contains(strings.Fields(ac.Scope), "offline_access") {
@@ -179,8 +183,13 @@ func (s *Service) Refresh(ctx context.Context, c store.Client, token, scope stri
 		return TokenResponse{}, errInvalidGrant
 	}
 	resp := TokenResponse{ExpiresIn: int(AccessTokenTTL / time.Second), RefreshToken: next, Scope: strings.Join(out, " ")}
-	if resp.AccessToken, err = s.mintAccessToken(); err != nil {
+	if resp.AccessToken, err = s.mintAccessToken(ctx, rt.UserID, c.ID, resp.Scope); err != nil {
 		return TokenResponse{}, err
+	}
+	if slices.Contains(out, "openid") {
+		if resp.IDToken, err = s.mintIDToken(ctx, rt.UserID, c.ID, rt.AuthTime, ""); err != nil {
+			return TokenResponse{}, err
+		}
 	}
 	return resp, nil
 }
@@ -220,17 +229,12 @@ func (s *Service) ClientCredentials(ctx context.Context, c store.Client, scope s
 		return TokenResponse{}, oauthErr("invalid_scope", "no scope is available for this client")
 	}
 	slices.Sort(granted)
-	tok, err := s.mintAccessToken()
+	tok, err := s.mintAccessToken(ctx, "", c.ID, strings.Join(granted, " "))
 	if err != nil {
 		return TokenResponse{}, err
 	}
 	return TokenResponse{AccessToken: tok, ExpiresIn: int(AccessTokenTTL / time.Second), Scope: strings.Join(granted, " ")}, nil
 }
-
-// mintAccessToken is a placeholder until phase 5, which replaces it with a
-// signed JWT carrying iss, aud, sub or client_id, scope and exp. Until then the
-// token is random and nothing can validate it, so it grants nothing.
-func (s *Service) mintAccessToken() (string, error) { return crypto.RandomToken(32) }
 
 // OAuthErr builds an OAuthError for callers outside this package.
 func OAuthErr(code, desc string) *OAuthError { return oauthErr(code, desc) }

@@ -7,6 +7,16 @@ Project: `kapu-idp-go`, a minimal OpenID Connect / OAuth 2.0 identity provider i
 - Run: `go run .` (listens on `:8080`). Check: `go vet ./... && go test ./...`.
 - Update `README.md` when behaviour or setup changes.
 
+## Tooling (agents)
+
+When the GoLand MCP tools (`mcp__goland__*`) are available (load their schemas with ToolSearch), prefer them over shell text editing:
+
+- **Renames and signature changes:** use `rename_refactoring` (try `preview=true` first), not `sed`. A `sed` rewrite of `service.New(...)` call sites missed `return New(st), st` and only `go vet` caught it. For other mechanical changes, find every use first (`search_symbol`, or the `LSP` tool's `findReferences`) and edit each one with the Edit tool.
+- **After editing:** `get_file_problems` (IDE inspections, more reliable than the stale diagnostics the harness sometimes shows), `reformat_file` with `optimizeImports: true` instead of `gofmt -w`.
+- **Limits:** `build_project` reports "limited build diagnostics" for this project, so a success there is not proof. Always finish with `go vet ./... && go test ./...`.
+- **The `LSP` tool is read-only** (definitions, references, hover, call hierarchy); it cannot edit.
+- Windows without Python: do not script edits in Python; use the Edit tool.
+
 ## Layout
 
 ```
@@ -54,10 +64,12 @@ Profile: authorization code + PKCE (S256 only); `client_credentials` for machine
    - Admin keys were built and then removed (migrations 002 and 003) in favour of `client_credentials`.
 3. **Authorization endpoint (done)** (`/authorize`): exact redirect URI match, PKCE, login/consent, auth codes (single-use, ~60s). Redirects to `/login?next=...` when there is no session.
 4. **Token endpoint (done)** (`/token`): `authorization_code`, `refresh_token` (rotation and reuse detection) and `client_credentials` (confidential clients only, no refresh token, no ID token). Clients have an allowed-grants setting (migration 004).
-   - Interim until phase 5: `service.mintAccessToken` returns a random, unvalidatable string and no `id_token` is returned. Replace it with the JWT signer; the `/token` response shape and tests stay.
    - Refresh tokens are issued only with the grant and `offline_access`; sliding 30-day lifetime; replaying a code or a rotated token revokes the dependent tokens / the family. Client secrets are compared as constant-time SHA-256 hashes.
    - CORS on `/token` is derived from registered redirect URI origins (no separate `allowed_origins` column). Revisit if a client needs an origin that is not a redirect URI.
-5. **OIDC surface**: discovery, JWKS, `/userinfo`, ID token claims. Access tokens are signed JWTs with `iss`, `aud`, `scope`, `sub` (or `client_id` for machine tokens) and a short lifetime.
+5. **OIDC surface (done)**: discovery, JWKS, `/userinfo`, ID tokens. Access tokens are signed JWTs (`typ: at+jwt`) with `iss`, `aud`, `scope`, `client_id`, `sub` (user tokens only) and a 10 minute lifetime.
+   - ES256 via `golang-jwt/jwt/v5`. The key is generated on first use (`internal/service/keys.go`, race-safe with `InsertSigningKeyIfNoActive`) and stored as PKCS#8 DER, unencrypted. `/jwks` publishes every row of `signing_keys`; signing uses the newest active one. Verification accepts ES256 only and an unknown `kid` triggers one reload, which is what phase 8 rotation relies on.
+   - `aud` is the issuer until phase 6 derives it from resources. `/userinfo` only accepts tokens with that audience, so phase 6 must keep it working for the new audiences.
+   - `service.New(st, issuer)` now takes the issuer.
 6. **Resources and roles**: tables for resources, their scopes and roles, and user assignments; token scopes and `aud` are derived from them. Admin scopes are mapped onto the built-in admin resource.
 7. **Admin API**: `/admin/api/v1/...` (optionally on its own `KAPU_ADMIN_ADDR`), a resource server that validates the IdP's own access tokens and checks `admin:config` or `admin:users` per route. Idempotent PUTs with caller-chosen IDs. The Terraform provider and the admin web app live in separate repos.
 8. **Hardening**: `/revoke`, `/introspect`, RP-initiated logout, rate limiting, key rotation, expired-row cleanup (including expired sessions).

@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phases 1 to 4 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, and the `/token` endpoint. Access tokens are still random placeholders and no ID token is issued until phase 5 (signed JWTs, discovery, JWKS, `/userinfo`); the remaining OAuth/OIDC endpoints are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Early stage. Phases 1 to 5 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, the `/token` endpoint, and the OIDC surface (signed JWT access and ID tokens, discovery, JWKS, `/userinfo`). Resources and roles, the admin API and hardening (revocation, key rotation) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -65,7 +65,15 @@ For building a client against this API, see [docs/integration.md](docs/integrati
 - `refresh_token`: issued only when the client has the grant and the code carried `offline_access`. Every use rotates the token (30 days, sliding). Presenting an already-rotated token revokes the whole family. `scope` may narrow, never widen. Admin-scoped tokens stop refreshing if the user is no longer an admin.
 - `client_credentials`: confidential clients with the grant, `admin:config` only, no refresh token and no ID token.
 
-Responses are `Cache-Control: no-store`; errors are the RFC 6749 JSON (`invalid_client` is 401). Access tokens last 10 minutes. **Interim:** access tokens are random strings that nothing validates and no `id_token` is returned yet; phase 5 replaces them with signed JWTs.
+Responses are `Cache-Control: no-store`; errors are the RFC 6749 JSON (`invalid_client` is 401). Access tokens last 10 minutes.
+
+### Tokens, discovery and `/userinfo`
+
+- **Signing key:** one ES256 (P-256) key, generated on first use and stored in `signing_keys` as PKCS#8 DER. It is not encrypted at rest, so protect the database file like a private key. Rotation is phase 8.
+- **Access token** (JWT, header `typ: at+jwt`): `iss`, `aud`, `client_id`, `scope`, `iat`, `exp`, `jti`, plus `sub` (the user ID) for user tokens. Machine tokens (`client_credentials`) have no `sub`. Until phase 6 adds resources, `aud` is the issuer.
+- **ID token** (JWT): `iss`, `sub`, `aud` (the client ID), `iat`, `exp`, `auth_time` and `nonce` if the authorize request had one. It is returned from `authorization_code` and, without `nonce`, from `refresh_token`; never for `client_credentials`. Profile and email claims are only in `/userinfo`.
+- `GET /.well-known/openid-configuration` and `GET /jwks` are public and readable from any origin.
+- `GET` or `POST /userinfo` takes `Authorization: Bearer <access token>` (never a query or body parameter). It returns `sub`, plus `preferred_username` with the `profile` scope and `email` with the `email` scope. Every failure is a bare 401 with `WWW-Authenticate: Bearer`: bad signature, expired, machine token, ID token, deleted user. CORS follows `/token`: only the origins of the token's client.
 
 CORS: `OPTIONS /token` answers preflights for the origin of any registered redirect URI, and a `/token` response carries `Access-Control-Allow-Origin` only for the authenticated client's own redirect URI origins (no credentials, never `*`). Machine clients get no CORS headers.
 

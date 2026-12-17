@@ -34,7 +34,12 @@ func NewHandler(st *store.Store, svc *service.Service, secureCookies bool) http.
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("GET /authorize", s.authorize)
 	mux.HandleFunc("POST /token", s.token)
-	mux.HandleFunc("OPTIONS /token", s.tokenPreflight)
+	mux.HandleFunc("OPTIONS /token", s.preflight("POST"))
+	mux.HandleFunc("GET /.well-known/openid-configuration", s.discovery)
+	mux.HandleFunc("GET /jwks", s.jwks)
+	mux.HandleFunc("GET /userinfo", s.userinfo)
+	mux.HandleFunc("POST /userinfo", s.userinfo)
+	mux.HandleFunc("OPTIONS /userinfo", s.preflight("GET, POST"))
 	return securityHeaders(mux)
 }
 

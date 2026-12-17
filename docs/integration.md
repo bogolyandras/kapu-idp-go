@@ -94,7 +94,7 @@ curl -s https://idp.example/token \
   -d code_verifier=<verifier>
 ```
 
-Response (**stable** shape, **will change** token contents):
+Response:
 
 ```json
 {
@@ -102,9 +102,12 @@ Response (**stable** shape, **will change** token contents):
   "token_type": "Bearer",
   "expires_in": 600,
   "scope": "openid profile offline_access",
-  "refresh_token": "…"
+  "refresh_token": "…",
+  "id_token": "…"
 }
 ```
+
+`access_token` and `id_token` are ES256 JWTs. Verify the `id_token` with the keys at `/jwks` (check `iss`, `aud` = your client ID, `exp` and the `nonce` you sent). Treat the `access_token` as opaque in your client: it is meant for the IdP's `/userinfo` and, later, for APIs. `GET /.well-known/openid-configuration` lists all endpoints, so OIDC libraries can be pointed at the issuer URL alone. `GET /userinfo` with `Authorization: Bearer <access_token>` returns `sub`, and `preferred_username` / `email` with the `profile` / `email` scopes.
 
 `refresh_token` is present only if the client has the `refresh_token` grant **and** the authorize request asked for `offline_access`.
 
@@ -187,9 +190,6 @@ Do **not** build against these; they are planned (see the roadmap in [AGENTS.md]
 
 | Missing | Effect today | Planned |
 |---|---|---|
-| Signed JWT access tokens | `access_token` is a **random string that nothing can validate**. Do not parse it or send it anywhere expecting it to work. | Phase 5 |
-| ID tokens | No `id_token` in any response. | Phase 5 |
-| Discovery (`/.well-known/openid-configuration`), JWKS, `/userinfo` | Not served. Hard-code the endpoint URLs above. | Phase 5 |
 | Resources and roles, `aud` claim | No audience, no per-API scopes. | Phase 6 |
 | Admin API (`/admin/api/v1/...`) | Nothing consumes `admin:config` or `admin:users` yet. Clients are created with the CLI only. | Phase 7 |
 | `/revoke`, `/introspect`, RP-initiated logout | Not available. Refresh tokens cannot be revoked by a client; a user's IdP session can only end through the IdP's own logout. | Phase 8 |
@@ -199,7 +199,7 @@ Do **not** build against these; they are planned (see the roadmap in [AGENTS.md]
 
 ## What will change (**will change**)
 
-- The format and claims of `access_token` (a signed JWT with `iss`, `aud`, `scope`, `sub` or `client_id`, `exp`). The response shape (`access_token`, `token_type`, `expires_in`, `scope`, `refresh_token`) stays; an `id_token` will be added for browser flows with `openid`.
+- The `aud` of access tokens: it is the issuer today and will come from resources in phase 6. The signing key will rotate in phase 8, so always fetch keys by `kid` from `/jwks` and re-fetch on an unknown `kid`; do not pin a key.
 - Admin API request shapes are not designed yet.
 
 ## Quick checklist for an app developer
