@@ -53,6 +53,24 @@ var errorTmpl = template.Must(template.New("error").Parse(pageHead + `
 <p class="error" role="alert">{{.Message}}</p>
 </body></html>`))
 
+var logoutTmpl = template.Must(template.New("logout").Parse(pageHead + `
+<h1>Sign out</h1>
+<p>Do you want to sign out?</p>
+<form method="post" action="/end_session">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="confirm" value="1">
+<input type="hidden" name="id_token_hint" value="{{.Hint}}">
+<input type="hidden" name="client_id" value="{{.ClientID}}">
+<input type="hidden" name="post_logout_redirect_uri" value="{{.Redirect}}">
+<input type="hidden" name="state" value="{{.State}}">
+<button type="submit">Sign out</button>
+</form></body></html>`))
+
+var signedOutTmpl = template.Must(template.New("signedout").Parse(pageHead + `
+<h1>Signed out</h1>
+<p>You have been signed out. <a href="/login">Sign in again</a></p>
+</body></html>`))
+
 var homeTmpl = template.Must(template.New("home").Parse(pageHead + `
 <h1>kapu-idp-go</h1>
 {{if .User}}

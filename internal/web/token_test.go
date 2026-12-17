@@ -320,6 +320,17 @@ func TestTokenRefreshDemotedAdmin(t *testing.T) {
 		wantError(t, 400, "invalid_grant")
 }
 
+func TestTokenRefreshClientLostScope(t *testing.T) {
+	e := newTokenEnv(t)
+	r := e.post(t, codeForm("app", e.code(t, "app", testRedirect, "openid profile offline_access")), nil)
+	tok := r.str("refresh_token")
+	if _, err := e.raw.Exec(`UPDATE clients SET scopes = 'openid offline_access' WHERE id = 'app'`); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "client_id": {"app"}, "refresh_token": {tok}}
+	e.post(t, form, nil).wantError(t, 400, "invalid_grant")
+}
+
 func TestTokenClientCredentials(t *testing.T) {
 	e := newTokenEnv(t)
 	cc := func(extra url.Values, mod func(*http.Request)) tokenReply {
@@ -402,5 +413,98 @@ func TestTokenRefreshStoredHashed(t *testing.T) {
 	var n int
 	if err := e.raw.QueryRow(`SELECT COUNT(*) FROM refresh_tokens WHERE token_hash = ?`, crypto.HashToken(rt)).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("refresh token not stored by hash: %d %v", n, err)
+	}
+}
+
+func TestRevoke(t *testing.T) {
+	e := newTokenEnv(t)
+	r := e.post(t, codeForm("app", e.code(t, "app", testRedirect, "openid offline_access")), nil)
+	rt := r.str("refresh_token")
+	revoke := func(client, tok string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/revoke", strings.NewReader(url.Values{"token": {tok}, "client_id": {client}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		e.h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	// Unknown tokens and other clients' tokens look like success but do nothing.
+	if c := revoke("app", "nonsense"); c != 200 {
+		t.Fatalf("unknown token: %d", c)
+	}
+	if c := revoke("norefresh", rt); c != 200 {
+		t.Fatalf("other client: %d", c)
+	}
+	refresh := url.Values{"grant_type": {"refresh_token"}, "client_id": {"app"}, "refresh_token": {rt}}
+	// The family is still alive after those; rotate once to get a successor.
+	next := e.post(t, refresh, nil).str("refresh_token")
+	if next == "" {
+		t.Fatal("refresh failed before revocation")
+	}
+	// Revoking the successor ends the family.
+	if c := revoke("app", next); c != 200 {
+		t.Fatalf("revoke: %d", c)
+	}
+	refresh.Set("refresh_token", next)
+	e.post(t, refresh, nil).wantError(t, 400, "invalid_grant")
+	// Missing token is an error; unauthenticated confidential client is rejected.
+	if c := revoke("app", ""); c != 400 {
+		t.Fatalf("empty token: %d", c)
+	}
+	if c := revoke("conf", next); c != 401 {
+		t.Fatalf("unauthenticated confidential client: %d", c)
+	}
+}
+
+func TestIntrospect(t *testing.T) {
+	e := newTokenEnv(t)
+	form := codeForm("conf", e.code(t, "conf", "https://conf.example/cb", "openid offline_access"))
+	form.Set("redirect_uri", "https://conf.example/cb")
+	r := e.post(t, form, basic("conf", e.secret))
+	if r.Code != 200 {
+		t.Fatalf("token: %v", r.body)
+	}
+	introspect := func(tok string, mod func(*http.Request)) tokenReply {
+		rec := httptest.NewRequest("POST", "/introspect", strings.NewReader(url.Values{"token": {tok}}.Encode()))
+		rec.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if mod != nil {
+			mod(rec)
+		}
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, rec)
+		out := tokenReply{ResponseRecorder: w, body: map[string]any{}}
+		json.Unmarshal(w.Body.Bytes(), &out.body)
+		return out
+	}
+	// Public clients may not introspect, whatever they send.
+	introspect(r.str("access_token"), func(r *http.Request) {
+		r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("app:")))
+	}).
+		wantError(t, 401, "invalid_client")
+
+	at := introspect(r.str("access_token"), basic("conf", e.secret))
+	if at.Code != 200 || at.body["active"] != true || at.body["client_id"] != "conf" || at.body["sub"] != e.userID ||
+		at.body["scope"] != "openid offline_access" {
+		t.Fatalf("access token: %d %v", at.Code, at.body)
+	}
+	if at.Header().Get("Cache-Control") != "no-store" {
+		t.Error("introspection response is cacheable")
+	}
+	rt := introspect(r.str("refresh_token"), basic("conf", e.secret))
+	if rt.body["active"] != true || rt.body["token_type"] != "refresh_token" {
+		t.Fatalf("refresh token: %v", rt.body)
+	}
+	// Another confidential client cannot see a refresh token that is not its own.
+	if got := introspect(r.str("refresh_token"), basic("terraform", e.tfSec)); got.body["active"] != false {
+		t.Fatalf("foreign refresh token: %v", got.body)
+	}
+	for _, tok := range []string{"garbage", "a.b.c", r.str("access_token") + "x"} {
+		if got := introspect(tok, basic("conf", e.secret)); got.Code != 200 || got.body["active"] != false || len(got.body) != 1 {
+			t.Fatalf("%q: %d %v", tok, got.Code, got.body)
+		}
+	}
+	// A rotated refresh token is no longer active.
+	e.post(t, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {r.str("refresh_token")}}, basic("conf", e.secret))
+	if got := introspect(r.str("refresh_token"), basic("conf", e.secret)); got.body["active"] != false {
+		t.Fatalf("rotated refresh token: %v", got.body)
 	}
 }

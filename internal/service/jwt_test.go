@@ -151,3 +151,46 @@ func TestUserInfo(t *testing.T) {
 		}
 	}
 }
+
+func TestRotateSigningKey(t *testing.T) {
+	ctx := context.Background()
+	s, st := newSvc(t)
+	old, err := s.mintAccessToken(ctx, "u1", "app", "openid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid, err := s.RotateSigningKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Old tokens still verify; new ones are signed with the new key.
+	if _, err := s.VerifyAccessToken(ctx, old); err != nil {
+		t.Fatalf("old token after rotation: %v", err)
+	}
+	fresh, err := s.mintAccessToken(ctx, "u1", "app", "openid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hdr jwt.MapClaims
+	tok, _, err := jwt.NewParser().ParseUnverified(fresh, &hdr)
+	if err != nil || tok.Header["kid"] != kid {
+		t.Fatalf("signed with %v, want %s (%v)", tok.Header["kid"], kid, err)
+	}
+	if jwks, err := s.JWKS(ctx); err != nil || len(jwks) != 2 || jwks[0].Kid != kid {
+		t.Fatalf("jwks = %+v, %v", jwks, err)
+	}
+
+	// Pruning keeps a key until its retention has passed, and never the active one.
+	if n, err := st.DeleteRetiredKeys(ctx, time.Now().Add(-time.Hour)); err != nil || n != 0 {
+		t.Fatalf("early prune removed %d, %v", n, err)
+	}
+	if n, err := st.DeleteRetiredKeys(ctx, time.Now().Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("late prune removed %d, %v", n, err)
+	}
+	if keys, _ := st.ListSigningKeys(ctx); len(keys) != 1 || keys[0].KID != kid {
+		t.Fatalf("keys after prune: %+v", keys)
+	}
+	if _, err := s.Maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

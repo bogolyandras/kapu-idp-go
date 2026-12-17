@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"kapu-idp-go/internal/service"
@@ -21,20 +22,39 @@ type Server struct {
 	// true whenever the issuer is https.
 	secureCookies bool
 	limiter       *limiter
+	// trustedProxies are the proxies whose X-Forwarded-For is believed.
+	trustedProxies []netip.Prefix
+}
+
+// Option configures NewHandler.
+type Option func(*Server)
+
+// WithTrustedProxies makes the handler read the client address from
+// X-Forwarded-For when the connection comes from one of proxies.
+func WithTrustedProxies(proxies []netip.Prefix) Option {
+	return func(s *Server) { s.trustedProxies = proxies }
 }
 
 // NewHandler returns the root HTTP handler.
-func NewHandler(st *store.Store, svc *service.Service, secureCookies bool) http.Handler {
+func NewHandler(st *store.Store, svc *service.Service, secureCookies bool, opts ...Option) http.Handler {
 	s := &Server{st: st, svc: svc, secureCookies: secureCookies, limiter: newLimiter()}
+	for _, o := range opts {
+		o(s)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /login", s.loginForm)
 	mux.HandleFunc("POST /login", s.loginSubmit)
 	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("GET /end_session", s.endSession)
+	mux.HandleFunc("POST /end_session", s.endSession)
 	mux.HandleFunc("GET /authorize", s.authorize)
 	mux.HandleFunc("POST /token", s.token)
 	mux.HandleFunc("OPTIONS /token", s.preflight("POST"))
+	mux.HandleFunc("POST /revoke", s.revoke)
+	mux.HandleFunc("OPTIONS /revoke", s.preflight("POST"))
+	mux.HandleFunc("POST /introspect", s.introspect)
 	mux.HandleFunc("GET /.well-known/openid-configuration", s.discovery)
 	mux.HandleFunc("GET /jwks", s.jwks)
 	mux.HandleFunc("GET /userinfo", s.userinfo)

@@ -129,3 +129,34 @@ func (s *Store) RevokeRefreshFamily(ctx context.Context, familyID string) error 
 		time.Now().UTC().Unix(), familyID)
 	return err
 }
+
+// RevokeRefreshByToken revokes the whole family of a refresh token issued to
+// clientID. A token that is unknown, already revoked or issued to another client
+// is not an error: the caller cannot tell it apart from success.
+func (s *Store) RevokeRefreshByToken(ctx context.Context, token, clientID string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE refresh_tokens SET revoked_at = ?
+		  WHERE revoked_at IS NULL
+		    AND family_id IN (SELECT family_id FROM refresh_tokens WHERE token_hash = ? AND client_id = ?)`,
+		time.Now().UTC().Unix(), crypto.HashToken(token), clientID)
+	return err
+}
+
+// ActiveRefreshToken returns the binding of a refresh token that is still
+// usable: neither rotated, revoked nor expired. Otherwise ErrNotFound.
+func (s *Store) ActiveRefreshToken(ctx context.Context, token string) (rt RefreshToken, issuedAt, expiresAt time.Time, err error) {
+	var authTime, created, expires int64
+	err = s.db.QueryRowContext(ctx,
+		`SELECT family_id, client_id, user_id, scope, auth_time, created_at, expires_at FROM refresh_tokens
+		  WHERE token_hash = ? AND rotated_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
+		crypto.HashToken(token), time.Now().UTC().Unix()).
+		Scan(&rt.FamilyID, &rt.ClientID, &rt.UserID, &rt.Scope, &authTime, &created, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RefreshToken{}, time.Time{}, time.Time{}, ErrNotFound
+	}
+	if err != nil {
+		return RefreshToken{}, time.Time{}, time.Time{}, err
+	}
+	rt.AuthTime = time.Unix(authTime, 0).UTC()
+	return rt, time.Unix(created, 0).UTC(), time.Unix(expires, 0).UTC(), nil
+}

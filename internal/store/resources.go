@@ -28,6 +28,22 @@ type Resource struct {
 	CreatedAt time.Time
 }
 
+// SetResourceAudience changes a resource's audience. Returns ErrNotFound for an
+// unknown resource and ErrConflict if another resource uses the audience.
+func (s *Store) SetResourceAudience(ctx context.Context, id, audience string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE resources SET audience = ? WHERE id = ?`, audience, id)
+	if err != nil {
+		if isConflict(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // CreateResource inserts a resource with its scopes and roles atomically.
 // Every scope a role lists must be one of r.Scopes (else ErrNotFound).
 // Returns ErrConflict if the ID or audience is taken, or a scope name is

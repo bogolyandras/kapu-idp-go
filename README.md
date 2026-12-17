@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phases 1 to 7 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, the `/token` endpoint, and the OIDC surface (signed JWT access and ID tokens, discovery, JWKS, `/userinfo`). Resources, roles and assignments drive token scopes and audiences, and the admin REST API (`/admin/api/v1`, see [docs/admin-api.md](docs/admin-api.md)) manages clients, resources, users and assignments. Hardening (revocation, key rotation) is not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Phases 1 to 8 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, the `/token` endpoint, and the OIDC surface (signed JWT access and ID tokens, discovery, JWKS, `/userinfo`). Resources, roles and assignments drive token scopes and audiences, and the admin REST API (`/admin/api/v1`, see [docs/admin-api.md](docs/admin-api.md)) manages clients, resources, users and assignments. Phase 8 hardening adds token revocation and introspection, RP-initiated logout, signing-key rotation and cleanup of expired rows. See the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -47,7 +47,7 @@ Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `a
 
 ## Login
 
-`GET /login` shows the sign-in form; `POST /login` creates a 12-hour session. Cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` with a `__Host-` prefix whenever `KAPU_ISSUER` is `https`. Forms carry a CSRF token. Failed logins are rate limited in memory (10 per client IP and 20 per username per 15 minutes); errors never say which of username or password was wrong. Behind a reverse proxy the limiter sees the proxy's address, since forwarded headers are not trusted yet.
+`GET /login` shows the sign-in form; `POST /login` creates a 12-hour session. Cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` with a `__Host-` prefix whenever `KAPU_ISSUER` is `https`. Forms carry a CSRF token. Failed logins are rate limited in memory (10 per client IP and 20 per username per 15 minutes); errors never say which of username or password was wrong. Behind a reverse proxy the limiter sees the proxy's address unless you set `KAPU_TRUSTED_PROXIES` (see [Configuration](#configuration) and [docs/nginx.md](docs/nginx.md)).
 
 ## Authorization endpoint
 
@@ -62,14 +62,20 @@ For building a client against this API, see [docs/integration.md](docs/integrati
 `POST /token` (form-encoded body; parameters in the URL query are ignored). Clients authenticate with HTTP Basic (`client_secret_basic`) or `client_id` + `client_secret` in the body (`client_secret_post`); public clients send only `client_id`. Each client has an allowed-grants list (`authorization_code`, `refresh_token`, `client_credentials`) and gets `unauthorized_client` for any other.
 
 - `authorization_code`: needs `code`, the exact `redirect_uri` of the authorize request and the PKCE `code_verifier`. A code works once; replaying it revokes the refresh tokens issued from it.
-- `refresh_token`: issued only when the client has the grant and the code carried `offline_access`. Every use rotates the token (30 days, sliding). Presenting an already-rotated token revokes the whole family. `scope` may narrow, never widen. Admin-scoped tokens stop refreshing if the user is no longer an admin.
+- `refresh_token`: issued only when the client has the grant and the code carried `offline_access`. Every use rotates the token (30 days, sliding). Presenting an already-rotated token revokes the whole family. `scope` may narrow, never widen. Refreshing is re-checked against the current state: the token stops working (`invalid_grant`, family revoked) if the user is no longer an admin or lost the role behind a scope, or if the client no longer lists that scope.
 - `client_credentials`: confidential clients with the grant, `admin:config` only, no refresh token and no ID token.
 
 Responses are `Cache-Control: no-store`; errors are the RFC 6749 JSON (`invalid_client` is 401). Access tokens last 10 minutes.
 
+### Revocation, introspection and logout
+
+- `POST /revoke` (RFC 7009): form body `token`, client authenticated like `/token` (public clients send `client_id`). Revoking a refresh token revokes its whole family. It answers `200` whether or not the token existed or belonged to the client, so it cannot be used to probe tokens. Access tokens are stateless JWTs and simply expire (10 minutes). Browser apps may call it from their own redirect URI origins, like `/token`.
+- `POST /introspect` (RFC 7662): confidential clients only (a resource server is a confidential client; public clients get `invalid_client`). Anything that is not a currently valid token, including an expired or rotated one, is `{"active": false}` and nothing else. An access token is active while its signature, issuer and expiry check out and its client and user still exist. A refresh token can only be introspected by the client it was issued to. No CORS.
+- `GET` or `POST /end_session` (OIDC RP-Initiated Logout 1.0, advertised as `end_session_endpoint`): parameters `id_token_hint` (an ID token from this server, may be expired), `client_id`, `post_logout_redirect_uri` and `state`. If the browser has a session, the user is asked to confirm first, so another site cannot sign people out silently; the confirming POST needs the CSRF token. The browser is then redirected to `post_logout_redirect_uri` with `state`, but only if that URI is in the client's `post_logout_redirect_uris` (exact match, set through the admin API) and the client is known from the hint or `client_id`. Otherwise an error page is shown and nothing is redirected to.
+
 ### Tokens, discovery and `/userinfo`
 
-- **Signing key:** one ES256 (P-256) key, generated on first use and stored in `signing_keys` as PKCS#8 DER. It is not encrypted at rest, so protect the database file like a private key. Rotation is phase 8.
+- **Signing key:** ES256 (P-256) keys, the first generated on first use, stored in `signing_keys` as PKCS#8 DER. They are not encrypted at rest, so protect the database file like a private key. Rotate with `kapu-idp-go key rotate` (run where the database lives): the new key signs from then on (a running server picks it up within a minute) and the old one stays in `/jwks` for an hour and ten minutes, so tokens already issued keep verifying, then it is deleted.
 - **Access token** (JWT, header `typ: at+jwt`): `iss`, `aud`, `client_id`, `scope`, `iat`, `exp`, `jti`, plus `sub` (the user ID) for user tokens. Machine tokens (`client_credentials`) have no `sub`. `aud` comes from the scopes: a resource scope puts that resource's audience in `aud`, `admin:*` scopes use `<issuer>/admin/api`, and with `openid` the issuer is added too (so `aud` can be an array and the token also works at `/userinfo`). A token is for one resource: a request mixing scopes of two resources is `invalid_scope`. A user only gets a resource scope if one of their roles grants it, and a refresh token stops working (`invalid_grant`) once the user loses the role (or admin rights) behind a scope it carries.
 - **ID token** (JWT): `iss`, `sub`, `aud` (the client ID), `iat`, `exp`, `auth_time` and `nonce` if the authorize request had one. It is returned from `authorization_code` and, without `nonce`, from `refresh_token`; never for `client_credentials`. Profile and email claims are only in `/userinfo`.
 - `GET /.well-known/openid-configuration` and `GET /jwks` are public and readable from any origin.
@@ -86,7 +92,12 @@ Environment variables:
 | `KAPU_ADDR` | `:8080` | Listen address |
 | `KAPU_ISSUER` | `http://localhost:8080` | Public base URL (OIDC issuer). Must be `https` unless it points at localhost |
 | `KAPU_ADMIN_ADDR` | *(empty)* | Optional separate listen address for the admin API (e.g. `127.0.0.1:9090`). When set, the admin API is **not** served on `KAPU_ADDR`. Tokens and their audience (`<issuer>/admin/api`) are the same either way |
+| `KAPU_TRUSTED_PROXIES` | *(empty)* | Comma-separated IPs or CIDR ranges of reverse proxies whose `X-Forwarded-For` header is believed (e.g. `127.0.0.1` or `10.0.0.0/8`). Used for the failed-login limiter. The header is read only when the connection comes from a listed proxy, from the right, skipping listed proxies. Empty: the header is ignored. Ranges that match everything are refused |
 | `KAPU_DB_PATH` | `kapu.db` | SQLite database file (created on first start, migrations run automatically) |
+
+**Rate limiting and proxies:** the server only limits failed logins (see above). Limit request rates on the other endpoints (`/token`, `/authorize`, `/revoke`, `/introspect`, `/end_session`, the admin API) in your reverse proxy, which sees real client addresses and rejects floods before they reach the app. See [docs/nginx.md](docs/nginx.md) for a recommended nginx configuration. Behind a proxy, set `KAPU_TRUSTED_PROXIES` so the login limiter sees real client addresses instead of the proxy's.
+
+If `KAPU_ISSUER` is unset the server starts with the localhost default and logs a warning; always set it in production. At startup the admin resource's audience is re-synced to the issuer, and once an hour expired sessions, authorization codes and refresh tokens and retired signing keys are deleted.
 
 In Docker, keep the database on a volume, e.g. `-e KAPU_DB_PATH=/data/kapu.db -v kapu-data:/data` (the image runs as `nonroot`, so the volume must be writable by that user).
 

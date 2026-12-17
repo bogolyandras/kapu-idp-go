@@ -55,7 +55,7 @@ func main() {
 	}
 	defer st.Close()
 
-	handler := web.NewHandler(st, svc, strings.HasPrefix(cfg.Issuer, "https://"))
+	handler := web.NewHandler(st, svc, strings.HasPrefix(cfg.Issuer, "https://"), web.WithTrustedProxies(cfg.TrustedProxies))
 	adminHandler := admin.NewHandler(svc)
 	var servers []*http.Server
 	if cfg.AdminAddr == "" {
@@ -70,6 +70,7 @@ func main() {
 	}
 	servers = append(servers, newServer(cfg.Addr, handler))
 
+	go maintain(ctx, svc)
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -79,6 +80,9 @@ func main() {
 		}
 	}()
 
+	if cfg.IssuerDefaulted {
+		log.Printf("warning: KAPU_ISSUER is not set, using %s; set it to the public URL in production", cfg.Issuer)
+	}
 	log.Printf("issuer %s, listening on %s, database %s", cfg.Issuer, cfg.Addr, cfg.DBPath)
 	if cfg.AdminAddr != "" {
 		log.Printf("admin API listening on %s", cfg.AdminAddr)
@@ -90,6 +94,25 @@ func main() {
 	for range servers {
 		if err := <-errc; err != nil && err != http.ErrServerClosed {
 			log.Fatal(err)
+		}
+	}
+}
+
+// maintain periodically deletes expired rows and retired signing keys.
+func maintain(ctx context.Context, svc *service.Service) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		n, err := svc.Maintain(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("maintenance: %v", err)
+		} else if n > 0 {
+			log.Printf("maintenance: removed %d expired rows or keys", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

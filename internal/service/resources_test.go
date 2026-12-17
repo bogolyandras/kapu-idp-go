@@ -10,6 +10,22 @@ import (
 	"testing"
 )
 
+func TestEnsureBuiltinResourcesResyncsAudience(t *testing.T) {
+	ctx := context.Background()
+	s, st := newSvc(t)
+	if err := s.EnsureBuiltinResources(ctx); err != nil {
+		t.Fatal(err)
+	}
+	moved := New(st, "https://id.example.com")
+	if err := moved.EnsureBuiltinResources(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r, err := moved.GetResource(ctx, AdminResourceID)
+	if err != nil || r.Audience != "https://id.example.com/admin/api" {
+		t.Fatalf("audience: %+v, %v", r, err)
+	}
+}
+
 func TestEnsureBuiltinResources(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSvc(t)

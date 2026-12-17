@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"kapu-idp-go/internal/crypto"
 	"kapu-idp-go/internal/store"
@@ -43,7 +44,13 @@ type keyring struct {
 	active *signingKey
 	byKID  map[string]*signingKey
 	order  []string // kids, newest first
+
+	loadedAt time.Time
 }
+
+// keyringMaxAge bounds how long a running server keeps signing with a cached
+// key after another process (the CLI) rotated it.
+const keyringMaxAge = time.Minute
 
 // load replaces the cache with the database contents, creating the first key
 // if there is none. Callers hold r.mu.
@@ -53,20 +60,12 @@ func (r *keyring) load(ctx context.Context, st *store.Store) error {
 		return err
 	}
 	if !slicesAnyActive(rows) {
-		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return err
-		}
-		der, err := x509.MarshalPKCS8PrivateKey(priv)
-		if err != nil {
-			return err
-		}
-		kid, err := crypto.RandomToken(12)
+		k, err := newSigningKey()
 		if err != nil {
 			return err
 		}
 		// If another process won the race this inserts nothing and we load its key.
-		if _, err := st.InsertSigningKeyIfNoActive(ctx, store.SigningKey{KID: kid, Alg: SigningAlg, PrivateKey: der}); err != nil {
+		if _, err := st.InsertSigningKeyIfNoActive(ctx, k); err != nil {
 			return err
 		}
 		if rows, err = st.ListSigningKeys(ctx); err != nil {
@@ -99,7 +98,56 @@ func (r *keyring) load(ctx context.Context, st *store.Store) error {
 		return errors.New("no active signing key")
 	}
 	r.active, r.byKID, r.order = active, byKID, order
+	r.loadedAt = time.Now()
 	return nil
+}
+
+// newSigningKey generates a fresh ES256 key in storable form.
+func newSigningKey() (store.SigningKey, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return store.SigningKey{}, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		return store.SigningKey{}, err
+	}
+	kid, err := crypto.RandomToken(12)
+	if err != nil {
+		return store.SigningKey{}, err
+	}
+	return store.SigningKey{KID: kid, Alg: SigningAlg, PrivateKey: der}, nil
+}
+
+// RotateSigningKey makes a new key the active one. Tokens signed with the old
+// key stay valid: it remains in the JWKS until PruneRetiredKeys removes it.
+func (s *Service) RotateSigningKey(ctx context.Context) (kid string, err error) {
+	k, err := newSigningKey()
+	if err != nil {
+		return "", err
+	}
+	if err := s.st.RotateSigningKey(ctx, k); err != nil {
+		return "", err
+	}
+	s.keys.mu.Lock()
+	defer s.keys.mu.Unlock()
+	return k.KID, s.keys.load(ctx, s.st)
+}
+
+// keyRetention is how long a retired key stays published: the lifetime of the
+// longest token it could have signed, plus a margin for clock skew and caches.
+const keyRetention = AccessTokenTTL + time.Hour
+
+// Maintain deletes retired signing keys and expired sessions, codes and refresh
+// tokens. It returns how many rows it removed.
+func (s *Service) Maintain(ctx context.Context) (int64, error) {
+	now := time.Now()
+	keys, err := s.st.DeleteRetiredKeys(ctx, now.Add(-keyRetention))
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.st.DeleteExpired(ctx, now)
+	return keys + rows, err
 }
 
 func slicesAnyActive(rows []store.SigningKey) bool {
@@ -115,7 +163,7 @@ func slicesAnyActive(rows []store.SigningKey) bool {
 func (s *Service) activeKey(ctx context.Context) (*signingKey, error) {
 	s.keys.mu.Lock()
 	defer s.keys.mu.Unlock()
-	if s.keys.active == nil {
+	if s.keys.active == nil || time.Since(s.keys.loadedAt) > keyringMaxAge {
 		if err := s.keys.load(ctx, s.st); err != nil {
 			return nil, err
 		}

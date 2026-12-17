@@ -17,7 +17,9 @@ type Client struct {
 	Scopes       []string
 	GrantTypes   []string // authorization_code, refresh_token, client_credentials
 	RedirectURIs []string
-	CreatedAt    time.Time
+	// PostLogoutRedirectURIs are where RP-initiated logout may redirect to.
+	PostLogoutRedirectURIs []string
+	CreatedAt              time.Time
 }
 
 // Public reports whether the client has no secret (PKCE only).
@@ -54,10 +56,23 @@ func (s *Store) CreateClient(ctx context.Context, c Client) (Client, error) {
 			return Client{}, err
 		}
 	}
+	if err := insertPostLogoutURIs(ctx, tx, c); err != nil {
+		return Client{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Client{}, err
 	}
 	return s.ClientByID(ctx, c.ID)
+}
+
+func insertPostLogoutURIs(ctx context.Context, tx *sql.Tx, c Client) error {
+	for _, uri := range c.PostLogoutRedirectURIs {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO client_post_logout_uris (client_id, uri) VALUES (?, ?)`, c.ID, uri); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ClientByID returns the client with its redirect URIs, or ErrNotFound.
@@ -79,7 +94,10 @@ func (s *Store) ClientByID(ctx context.Context, id string) (Client, error) {
 	c.Scopes = strings.Fields(scopes)
 	c.GrantTypes = strings.Fields(grants)
 	c.CreatedAt = time.Unix(created, 0).UTC()
-	c.RedirectURIs, err = s.redirectURIs(ctx, id)
+	if c.RedirectURIs, err = s.uriList(ctx, "client_redirect_uris", id); err != nil {
+		return Client{}, err
+	}
+	c.PostLogoutRedirectURIs, err = s.uriList(ctx, "client_post_logout_uris", id)
 	return c, err
 }
 
@@ -128,9 +146,10 @@ func (s *Store) DeleteClient(ctx context.Context, id string) error {
 	return nil
 }
 
-func (s *Store) redirectURIs(ctx context.Context, clientID string) ([]string, error) {
+// uriList reads one of the per-client URI tables (a fixed name, never input).
+func (s *Store) uriList(ctx context.Context, table, clientID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT uri FROM client_redirect_uris WHERE client_id = ? ORDER BY uri`, clientID)
+		`SELECT uri FROM `+table+` WHERE client_id = ? ORDER BY uri`, clientID)
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +208,12 @@ func (s *Store) UpdateClient(ctx context.Context, c Client) (Client, error) {
 			`INSERT OR IGNORE INTO client_redirect_uris (client_id, uri) VALUES (?, ?)`, c.ID, uri); err != nil {
 			return Client{}, err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM client_post_logout_uris WHERE client_id = ?`, c.ID); err != nil {
+		return Client{}, err
+	}
+	if err := insertPostLogoutURIs(ctx, tx, c); err != nil {
+		return Client{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Client{}, err

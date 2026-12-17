@@ -23,12 +23,13 @@ With no command the server starts. Commands:
   client add --id <id> --redirect-uri <uri>... [--name <n>] [--scope "openid profile"] [--grants "authorization_code refresh_token"] [--public]
   client list
   client delete <id>
+  key rotate
 `
 
 // IsCommand reports whether arg is the first word of a CLI command.
 func IsCommand(arg string) bool {
 	switch arg {
-	case "admin-user", "client", "help", "-h", "--help":
+	case "admin-user", "client", "key", "help", "-h", "--help":
 		return true
 	}
 	return false
@@ -77,11 +78,25 @@ func (c *CLI) run(ctx context.Context, args []string) error {
 		err = c.clientList(ctx, rest)
 	case "client delete":
 		err = c.clientDelete(ctx, rest)
+	case "key rotate":
+		err = c.keyRotate(ctx, rest)
 	default:
 		fmt.Fprint(c.Err, Usage)
 		return errUsage
 	}
 	return err
+}
+
+func (c *CLI) keyRotate(ctx context.Context, args []string) error {
+	if len(args) != 0 {
+		return errors.New("key rotate takes no arguments")
+	}
+	kid, err := c.Svc.RotateSigningKey(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.Out, "new signing key %s is active; the previous key stays in the JWKS for a while so issued tokens keep working\n", kid)
+	return nil
 }
 
 func (c *CLI) flags(name string) *flag.FlagSet {

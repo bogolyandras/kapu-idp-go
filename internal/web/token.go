@@ -24,41 +24,11 @@ var tokenParams = []string{
 // PKCE, refresh_token with rotation, and client_credentials.
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	h.Set("Cache-Control", "no-store")
-	h.Set("Pragma", "no-cache")
-	h.Add("Vary", "Origin")
-
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" {
-		tokenError(w, http.StatusBadRequest, service.OAuthErr("invalid_request", "content type must be application/x-www-form-urlencoded"))
+	client, form, ok := s.clientRequest(w, r, tokenParams)
+	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	if err := r.ParseForm(); err != nil {
-		tokenError(w, http.StatusBadRequest, service.OAuthErr("invalid_request", "malformed request body"))
-		return
-	}
-	form := r.PostForm // never the URL query: parameters must be in the body
-	for _, k := range tokenParams {
-		if len(form[k]) > 1 {
-			tokenError(w, http.StatusBadRequest, service.OAuthErr("invalid_request", "repeated parameter: "+k))
-			return
-		}
-	}
-
-	clientID, secret, usedBasic, err := clientCredentials(r, form)
-	if err != nil {
-		s.tokenFailure(w, r, err)
-		return
-	}
-	client, err := s.svc.AuthenticateClient(r.Context(), clientID, secret)
-	if err != nil {
-		if usedBasic {
-			h.Set("WWW-Authenticate", `Basic realm="kapu", charset="UTF-8"`)
-		}
-		s.tokenFailure(w, r, err)
-		return
-	}
-	s.setCORS(w, r, client)
+	var err error
 
 	var resp service.TokenResponse
 	switch form.Get("grant_type") {
@@ -94,6 +64,82 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		log.Printf("token response: %v", err)
 	}
+}
+
+// clientRequest does what every client-authenticated POST endpoint (/token,
+// /revoke, /introspect) starts with: no-store headers, a form body that repeats
+// none of params, and client authentication. On failure it has already written
+// the OAuth error response and ok is false. CORS is applied for the
+// authenticated client's origins.
+func (s *Server) clientRequest(w http.ResponseWriter, r *http.Request, params []string) (client store.Client, form url.Values, ok bool) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Pragma", "no-cache")
+	h.Add("Vary", "Origin")
+
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" {
+		tokenError(w, http.StatusBadRequest, service.OAuthErr("invalid_request", "content type must be application/x-www-form-urlencoded"))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		tokenError(w, http.StatusBadRequest, service.OAuthErr("invalid_request", "malformed request body"))
+		return
+	}
+	form = r.PostForm // never the URL query: parameters must be in the body
+	for _, k := range params {
+		if len(form[k]) > 1 {
+			tokenError(w, http.StatusBadRequest, service.OAuthErr("invalid_request", "repeated parameter: "+k))
+			return
+		}
+	}
+
+	clientID, secret, usedBasic, err := clientCredentials(r, form)
+	if err != nil {
+		s.tokenFailure(w, r, err)
+		return
+	}
+	client, err = s.svc.AuthenticateClient(r.Context(), clientID, secret)
+	if err != nil {
+		if usedBasic {
+			h.Set("WWW-Authenticate", `Basic realm="kapu", charset="UTF-8"`)
+		}
+		s.tokenFailure(w, r, err)
+		return
+	}
+	s.setCORS(w, r, client)
+	return client, form, true
+}
+
+// revoke is the token revocation endpoint (RFC 7009). It answers 200 whether or
+// not the token existed.
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
+	client, form, ok := s.clientRequest(w, r, []string{"token", "token_type_hint", "client_id", "client_secret"})
+	if !ok {
+		return
+	}
+	if err := s.svc.RevokeToken(r.Context(), client, form.Get("token")); err != nil {
+		s.tokenFailure(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// introspect is the token introspection endpoint (RFC 7662), for confidential
+// clients such as resource servers.
+func (s *Server) introspect(w http.ResponseWriter, r *http.Request) {
+	client, form, ok := s.clientRequest(w, r, []string{"token", "token_type_hint", "client_id", "client_secret"})
+	if !ok {
+		return
+	}
+	// Server to server: no CORS, even if clientRequest added a header.
+	w.Header().Del("Access-Control-Allow-Origin")
+	res, err := s.svc.Introspect(r.Context(), client, form.Get("token"))
+	if err != nil {
+		s.tokenFailure(w, r, err)
+		return
+	}
+	writeJSON(w, "no-store", res)
 }
 
 // clientCredentials extracts the client ID and secret from either HTTP Basic

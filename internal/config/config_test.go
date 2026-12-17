@@ -40,6 +40,17 @@ func TestLoadRejectsBadIssuer(t *testing.T) {
 	}
 }
 
+func TestLoadIssuerDefaulted(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || !c.IssuerDefaulted {
+		t.Fatalf("default: %+v, %v", c, err)
+	}
+	c, err = Load(env(map[string]string{"KAPU_ISSUER": "https://id.example.com"}))
+	if err != nil || c.IssuerDefaulted {
+		t.Fatalf("set: %+v, %v", c, err)
+	}
+}
+
 func TestLoadAdminAddr(t *testing.T) {
 	c, err := Load(env(nil))
 	if err != nil || c.AdminAddr != "" {
@@ -48,5 +59,22 @@ func TestLoadAdminAddr(t *testing.T) {
 	c, err = Load(env(map[string]string{"KAPU_ADMIN_ADDR": "127.0.0.1:9090"}))
 	if err != nil || c.AdminAddr != "127.0.0.1:9090" {
 		t.Fatalf("set: %+v, %v", c, err)
+	}
+}
+
+func TestLoadTrustedProxies(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || len(c.TrustedProxies) != 0 {
+		t.Fatalf("default: %+v, %v", c.TrustedProxies, err)
+	}
+	c, err = Load(env(map[string]string{"KAPU_TRUSTED_PROXIES": "10.0.0.5, 172.16.0.0/12 ,::1"}))
+	if err != nil || len(c.TrustedProxies) != 3 || c.TrustedProxies[0].String() != "10.0.0.5/32" ||
+		c.TrustedProxies[1].String() != "172.16.0.0/12" || c.TrustedProxies[2].String() != "::1/128" {
+		t.Fatalf("parsed: %v, %v", c.TrustedProxies, err)
+	}
+	for _, v := range []string{"nonsense", "10.0.0.5/99", "0.0.0.0/0", "::/0"} {
+		if _, err := Load(env(map[string]string{"KAPU_TRUSTED_PROXIES": v})); err == nil {
+			t.Errorf("KAPU_TRUSTED_PROXIES=%q accepted", v)
+		}
 	}
 }

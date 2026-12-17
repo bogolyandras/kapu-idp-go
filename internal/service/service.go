@@ -109,9 +109,12 @@ type CreateClientParams struct {
 	ID           string
 	Name         string // defaults to ID
 	RedirectURIs []string
-	Scopes       []string // must include "openid" for the authorization code flow
-	GrantTypes   []string // default: derived from the scopes (see defaultGrants)
-	Confidential bool     // true: a client secret is generated
+	// PostLogoutRedirectURIs are where RP-initiated logout may redirect to; same
+	// rules as redirect URIs, but optional.
+	PostLogoutRedirectURIs []string
+	Scopes                 []string // must include "openid" for the authorization code flow
+	GrantTypes             []string // default: derived from the scopes (see defaultGrants)
+	Confidential           bool     // true: a client secret is generated
 }
 
 // CreateClient validates and stores a client. For confidential clients it

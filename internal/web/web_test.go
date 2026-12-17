@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -220,5 +221,44 @@ func TestLimiterWindowExpires(t *testing.T) {
 	l.now = func() time.Time { return now.Add(failWindow + time.Second) }
 	if l.blocked("k", 3) {
 		t.Fatal("expected window to expire")
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	proxies := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("192.168.1.5/32")}
+	s := &Server{trustedProxies: proxies}
+	cases := []struct {
+		name, peer string
+		xff        []string
+		want       string
+	}{
+		{"direct client", "203.0.113.7:5000", nil, "203.0.113.7"},
+		{"untrusted peer cannot spoof", "203.0.113.7:5000", []string{"1.2.3.4"}, "203.0.113.7"},
+		{"trusted proxy, one hop", "10.0.0.2:5000", []string{"198.51.100.9"}, "198.51.100.9"},
+		{"client-supplied entry is ignored", "10.0.0.2:5000", []string{"6.6.6.6, 198.51.100.9"}, "198.51.100.9"},
+		{"chain of trusted proxies", "10.0.0.2:5000", []string{"198.51.100.9, 10.1.1.1, 192.168.1.5"}, "198.51.100.9"},
+		{"several header lines", "10.0.0.2:5000", []string{"6.6.6.6", "198.51.100.9"}, "198.51.100.9"},
+		{"no header", "10.0.0.2:5000", nil, "10.0.0.2"},
+		{"garbage entry", "10.0.0.2:5000", []string{"198.51.100.9, nonsense"}, "10.0.0.2"},
+		{"all trusted", "10.0.0.2:5000", []string{"10.9.9.9"}, "10.0.0.2"},
+		{"ipv4-mapped peer", "[::ffff:10.0.0.2]:5000", []string{"198.51.100.9"}, "198.51.100.9"},
+		{"ipv6 client", "10.0.0.2:5000", []string{"2001:db8::1"}, "2001:db8::1"},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = c.peer
+		for _, v := range c.xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		if got := s.clientIP(r); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+	// No trusted proxies configured: the header is never read.
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.2:5000"
+	r.Header.Set("X-Forwarded-For", "198.51.100.9")
+	if got := (&Server{}).clientIP(r); got != "10.0.0.2" {
+		t.Errorf("default: got %s", got)
 	}
 }

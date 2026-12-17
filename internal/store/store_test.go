@@ -41,7 +41,7 @@ func TestMigrateCreatesTablesAndIsIdempotent(t *testing.T) {
 	}
 	defer s.Close()
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 6 {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 8 {
 		t.Fatalf("schema_migrations rows = %d, err = %v", n, err)
 	}
 }
@@ -162,5 +162,25 @@ func TestAdminKeysTableDropped(t *testing.T) {
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='admin_keys'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("admin_keys still exists (n=%d err=%v)", n, err)
+	}
+}
+
+func TestDeleteExpired(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	u, err := s.CreateUser(ctx, "alice", "alice@example.com", "hash", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, _, _ := s.CreateSession(ctx, u.ID, time.Hour)
+	if _, _, err := s.CreateSession(ctx, u.ID, -time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.DeleteExpired(ctx, time.Now())
+	if err != nil || n != 1 {
+		t.Fatalf("DeleteExpired = %d, %v; want 1", n, err)
+	}
+	if _, err := s.SessionUser(ctx, live); err != nil {
+		t.Fatalf("live session removed: %v", err)
 	}
 }

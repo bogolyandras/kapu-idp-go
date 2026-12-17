@@ -170,6 +170,13 @@ func (s *Service) Refresh(ctx context.Context, c store.Client, token, scope stri
 		return TokenResponse{}, err
 	}
 	granted := strings.Fields(rt.Scope)
+	// The client may have lost a scope since the token was issued.
+	for _, sc := range granted {
+		if !slices.Contains(c.Scopes, sc) {
+			_ = s.st.RevokeRefreshFamily(ctx, rt.FamilyID)
+			return TokenResponse{}, errInvalidGrant
+		}
+	}
 	// The user may have lost admin rights or a role since the token was issued.
 	u, err := s.st.UserByID(ctx, rt.UserID)
 	if errors.Is(err, store.ErrNotFound) {

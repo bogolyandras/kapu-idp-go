@@ -99,31 +99,48 @@ func (s *Service) VerifyAccessToken(ctx context.Context, raw string) (AccessClai
 // audience is the one the caller is a resource server for; the token's aud
 // may list others too.
 func (s *Service) VerifyAccessTokenFor(ctx context.Context, raw, audience string) (AccessClaims, error) {
+	claims, err := s.verifyJWT(ctx, raw, audience)
+	if err != nil {
+		return AccessClaims{}, err
+	}
+	return accessClaims(claims), nil
+}
+
+// verifyJWT does the checks above. An empty audience skips the audience check,
+// for introspection, where the caller is not the token's resource server.
+func (s *Service) verifyJWT(ctx context.Context, raw, audience string) (jwt.MapClaims, error) {
 	var claims jwt.MapClaims
+	opts := []jwt.ParserOption{
+		jwt.WithValidMethods([]string{SigningAlg}),
+		jwt.WithIssuer(s.issuer),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuedAt(),
+		jwt.WithLeeway(clockSkew),
+	}
+	if audience != "" {
+		opts = append(opts, jwt.WithAudience(audience))
+	}
 	tok, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
 		if kid == "" {
 			return nil, errors.New("no kid")
 		}
 		return s.publicKey(ctx, kid)
-	},
-		jwt.WithValidMethods([]string{SigningAlg}),
-		jwt.WithIssuer(s.issuer),
-		jwt.WithAudience(audience),
-		jwt.WithExpirationRequired(),
-		jwt.WithIssuedAt(),
-		jwt.WithLeeway(clockSkew),
-	)
+	}, opts...)
 	if err != nil || !tok.Valid || tok.Header["typ"] != accessTokenType {
-		return AccessClaims{}, ErrInvalidToken
+		return nil, ErrInvalidToken
 	}
+	if id, _ := claims["client_id"].(string); id == "" {
+		return nil, ErrInvalidToken
+	}
+	return claims, nil
+}
+
+func accessClaims(claims jwt.MapClaims) AccessClaims {
 	clientID, _ := claims["client_id"].(string)
-	if clientID == "" {
-		return AccessClaims{}, ErrInvalidToken
-	}
 	sub, _ := claims["sub"].(string)
 	scope, _ := claims["scope"].(string)
-	return AccessClaims{Subject: sub, ClientID: clientID, Scopes: strings.Fields(scope)}, nil
+	return AccessClaims{Subject: sub, ClientID: clientID, Scopes: strings.Fields(scope)}
 }
 
 // UserInfo is the user behind a verified access token, plus the token's client

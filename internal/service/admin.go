@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"net/url"
+	"slices"
 
 	"kapu-idp-go/internal/crypto"
 	"kapu-idp-go/internal/store"
@@ -35,15 +35,20 @@ func (s *Service) validateClient(ctx context.Context, p CreateClientParams) (sto
 	if err != nil {
 		return store.Client{}, err
 	}
-	var uris []string
+	var uris, logoutURIs []string
 	if slices.Contains(grants, GrantAuthorizationCode) { // clients without that grant have no browser flow
 		if uris, err = validateRedirectURIs(p.RedirectURIs); err != nil {
 			return store.Client{}, err
 		}
-	} else if len(p.RedirectURIs) > 0 {
+		if len(p.PostLogoutRedirectURIs) > 0 {
+			if logoutURIs, err = validateRedirectURIs(p.PostLogoutRedirectURIs); err != nil {
+				return store.Client{}, err
+			}
+		}
+	} else if len(p.RedirectURIs) > 0 || len(p.PostLogoutRedirectURIs) > 0 {
 		return store.Client{}, invalid("a client without the authorization_code grant must not have redirect URIs")
 	}
-	return store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, GrantTypes: grants, RedirectURIs: uris}, nil
+	return store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, GrantTypes: grants, RedirectURIs: uris, PostLogoutRedirectURIs: logoutURIs}, nil
 }
 
 // GetClient returns a client by ID.

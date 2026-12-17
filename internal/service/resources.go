@@ -43,15 +43,18 @@ type CreateResourceParams struct {
 }
 
 // EnsureBuiltinResources creates the admin resource if it does not exist. It
-// is idempotent and runs at startup. An existing row is left alone, so
-// changing KAPU_ISSUER does not rewrite its audience.
+// is idempotent and runs at startup. An existing row keeps its scopes but its
+// audience is re-synced, so changing KAPU_ISSUER does not leave a stale value.
 func (s *Service) EnsureBuiltinResources(ctx context.Context) error {
 	_, err := s.st.CreateResource(ctx, store.Resource{
 		ID: AdminResourceID, Name: "Admin API", Audience: s.AdminAudience(), Builtin: true,
 		Scopes: []string{scopeAdminConfig, scopeAdminUsers},
 	})
-	if err != nil && !errors.Is(err, store.ErrConflict) {
-		return fmt.Errorf("create admin resource: %w", err)
+	if errors.Is(err, store.ErrConflict) {
+		err = s.st.SetResourceAudience(ctx, AdminResourceID, s.AdminAudience())
+	}
+	if err != nil {
+		return fmt.Errorf("admin resource: %w", err)
 	}
 	return nil
 }

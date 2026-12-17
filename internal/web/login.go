@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -117,7 +118,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	username := r.PostFormValue("username")
 	next := safeNext(r.PostFormValue("next"))
-	ipKey := "ip:" + clientIP(r)
+	ipKey := "ip:" + s.clientIP(r)
 	userKey := "user:" + strings.ToLower(username)
 	if s.limiter.blocked(ipKey, ipFailLimit) || s.limiter.blocked(userKey, userFailLimit) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(failWindow.Seconds())))
@@ -174,12 +175,45 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-// clientIP is the TCP peer address. Behind a reverse proxy this is the
-// proxy's address; trusted-proxy header handling is deliberately not built.
-func clientIP(r *http.Request) string {
+// clientIP is the address of the client. It is the TCP peer, unless the peer is
+// a trusted proxy: then X-Forwarded-For is read from the right, skipping
+// trusted proxies, and the first other address is the client. Everything left
+// of that was written by the client or by untrusted hops, so it is ignored. A
+// header that is missing or malformed gives the proxy's own address.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
 	}
-	return host
+	peer, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	peer = peer.Unmap()
+	if !s.isTrustedProxy(peer) {
+		return peer.String()
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		if a = a.Unmap(); !s.isTrustedProxy(a) {
+			return a.String()
+		}
+	}
+	return peer.String()
+}
+
+func (s *Server) isTrustedProxy(a netip.Addr) bool {
+	for _, p := range s.trustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }

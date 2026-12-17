@@ -21,7 +21,7 @@ Access tokens last 10 minutes. On each request the client (and, for `admin:users
 | Route | Scope | Notes |
 |---|---|---|
 | `GET /clients`, `GET /clients/{id}` | config | |
-| `PUT /clients/{id}` | config | Create (`201`) or replace (`200`). Body: `name`, `confidential`, `scopes`, `grant_types`, `redirect_uris`. A new confidential client's response includes `client_secret`, once. The type (confidential or public) cannot change. Same validation as the CLI |
+| `PUT /clients/{id}` | config | Create (`201`) or replace (`200`). Body: `name`, `confidential`, `scopes`, `grant_types`, `redirect_uris`, `post_logout_redirect_uris` (optional, where `/end_session` may redirect; same rules as redirect URIs). A new confidential client's response includes `client_secret`, once. The type (confidential or public) cannot change. Same validation as the CLI |
 | `DELETE /clients/{id}` | config | `204` |
 | `POST /clients/{id}/secret` | config | New secret (shown once); the old one stops working. Confidential clients only |
 | `GET /resources`, `GET /resources/{id}` | config or users | |

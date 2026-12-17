@@ -26,13 +26,16 @@ type clientBody struct {
 	Scopes       []string `json:"scopes"`
 	GrantTypes   []string `json:"grant_types"`
 	RedirectURIs []string `json:"redirect_uris"`
+
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
 }
 
 func clientJSON(c store.Client) map[string]any {
 	return map[string]any{
 		"id": c.ID, "name": c.Name, "confidential": !c.Public(),
 		"scopes": orEmpty(c.Scopes), "grant_types": orEmpty(c.GrantTypes),
-		"redirect_uris": orEmpty(c.RedirectURIs), "created_at": ts(c.CreatedAt),
+		"redirect_uris": orEmpty(c.RedirectURIs), "post_logout_redirect_uris": orEmpty(c.PostLogoutRedirectURIs),
+		"created_at": ts(c.CreatedAt),
 	}
 }
 
@@ -67,7 +70,7 @@ func (a *api) putClient(w http.ResponseWriter, r *http.Request) {
 	}
 	c, secret, created, err := a.svc.PutClient(r.Context(), service.CreateClientParams{
 		ID: r.PathValue("id"), Name: b.Name, RedirectURIs: b.RedirectURIs, Scopes: b.Scopes,
-		GrantTypes: b.GrantTypes, Confidential: b.Confidential,
+		GrantTypes: b.GrantTypes, Confidential: b.Confidential, PostLogoutRedirectURIs: b.PostLogoutRedirectURIs,
 	})
 	if err != nil {
 		fail(w, err)
