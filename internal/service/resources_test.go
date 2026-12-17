@@ -1,0 +1,116 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+)
+
+func TestEnsureBuiltinResources(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	for i := 0; i < 2; i++ { // idempotent
+		if err := s.EnsureBuiltinResources(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := s.GetResource(ctx, AdminResourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Builtin || r.Audience != "http://localhost:8080/admin/api" ||
+		!slices.Equal(r.Scopes, []string{"admin:config", "admin:users"}) {
+		t.Fatalf("admin resource: %+v", r)
+	}
+	if err := s.DeleteResource(ctx, AdminResourceID); !errors.Is(err, ErrProtected) {
+		t.Fatalf("delete builtin: %v", err)
+	}
+}
+
+func TestCreateResource(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	r, err := s.CreateResource(ctx, CreateResourceParams{
+		ID: "billing", Audience: "https://billing.example.com",
+		Scopes: []string{"invoices:write", "invoices:read", "invoices:read"},
+		Roles: []RoleParams{
+			{Name: "viewer", Scopes: []string{"invoices:read"}},
+			{Name: "empty"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Name != "billing" || !slices.Equal(r.Scopes, []string{"invoices:read", "invoices:write"}) || len(r.Roles) != 2 {
+		t.Fatalf("resource: %+v", r)
+	}
+	if _, err := s.CreateResource(ctx, CreateResourceParams{ID: "billing", Audience: "https://other.example.com"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate id: %v", err)
+	}
+	if _, err := s.CreateResource(ctx, CreateResourceParams{ID: "other", Audience: "https://billing.example.com"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate audience: %v", err)
+	}
+}
+
+func TestCreateResourceValidation(t *testing.T) {
+	s, _ := newSvc(t)
+	ok := "https://api.example.com"
+	bad := map[string]CreateResourceParams{
+		"bad id":              {ID: "-x", Audience: ok},
+		"no audience":         {ID: "a"},
+		"relative audience":   {ID: "a", Audience: "api/v1"},
+		"audience fragment":   {ID: "a", Audience: ok + "#x"},
+		"http audience":       {ID: "a", Audience: "http://api.example.com"},
+		"issuer audience":     {ID: "a", Audience: "http://localhost:8080"},
+		"issuer with slash":   {ID: "a", Audience: "http://localhost:8080/"},
+		"admin audience":      {ID: "a", Audience: "http://localhost:8080/admin/api"},
+		"reserved scope":      {ID: "a", Audience: ok, Scopes: []string{"openid"}},
+		"admin scope":         {ID: "a", Audience: ok, Scopes: []string{"admin:config"}},
+		"scope with space":    {ID: "a", Audience: ok, Scopes: []string{"a b"}},
+		"bad role name":       {ID: "a", Audience: ok, Roles: []RoleParams{{Name: "a b"}}},
+		"duplicate role":      {ID: "a", Audience: ok, Roles: []RoleParams{{Name: "r"}, {Name: "r"}}},
+		"undeclared role use": {ID: "a", Audience: ok, Scopes: []string{"x"}, Roles: []RoleParams{{Name: "r", Scopes: []string{"y"}}}},
+	}
+	for name, p := range bad {
+		if _, err := s.CreateResource(context.Background(), p); !isValidation(err) {
+			t.Errorf("%s: err = %v, want validation error", name, err)
+		}
+	}
+	for id, aud := range map[string]string{"local": "http://localhost:3000/api", "urn": "urn:example:billing"} {
+		if _, err := s.CreateResource(context.Background(), CreateResourceParams{ID: id, Audience: aud}); err != nil {
+			t.Errorf("audience %q: %v", aud, err)
+		}
+	}
+}
+
+func TestAssignRoles(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	u, err := s.CreateUser(ctx, CreateUserParams{Username: "alice", Email: "alice@example.com", Password: "a long password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateResource(ctx, CreateResourceParams{ID: "billing", Audience: "https://billing.example.com",
+		Scopes: []string{"read"}, Roles: []RoleParams{{Name: "viewer", Scopes: []string{"read"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AssignRole(ctx, u.ID, "billing", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if roles, _ := s.UserRoles(ctx, u.ID, "billing"); !slices.Equal(roles, []string{"viewer"}) {
+		t.Fatalf("roles = %v", roles)
+	}
+	if err := s.AssignRole(ctx, u.ID, "billing", "ghost"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown role: %v", err)
+	}
+	if err := s.UnassignRole(ctx, u.ID, "billing", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnassignRole(ctx, u.ID, "billing", "viewer"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second unassign: %v", err)
+	}
+	if err := s.DeleteResource(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete unknown: %v", err)
+	}
+}

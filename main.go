@@ -36,6 +36,10 @@ func main() {
 		log.Fatalf("store: %v", err)
 	}
 	svc := service.New(st, cfg.Issuer)
+	if err := svc.EnsureBuiltinResources(ctx); err != nil {
+		st.Close()
+		log.Fatalf("resources: %v", err)
+	}
 
 	if len(os.Args) > 1 {
 		if !cli.IsCommand(os.Args[1]) {
