@@ -61,6 +61,8 @@ Request bodies must be `application/json` (else `415`), at most 1 MiB, with no u
  "created_at": "2026-12-17T10:00:00Z"}
 ```
 
+As for clients, `name` defaults to the ID when a PUT leaves it out.
+
 **User** (`GET /users/{id}`, `POST /users` with `201` and a `Location` header, and the items of `GET /users`, which is `{"users": [...]}`):
 
 ```json
