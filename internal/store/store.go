@@ -138,3 +138,10 @@ func isConflict(err error) bool {
 	}
 	return false
 }
+
+const sqliteConstraintForeignKey = 787
+
+func isForeignKey(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code() == sqliteConstraintForeignKey
+}
