@@ -58,29 +58,11 @@ func (s *Service) EnsureBuiltinResources(ctx context.Context) error {
 
 // CreateResource validates and stores a resource with its scopes and roles.
 func (s *Service) CreateResource(ctx context.Context, p CreateResourceParams) (store.Resource, error) {
-	if err := validateIdentifier("resource id", p.ID); err != nil {
-		return store.Resource{}, err
-	}
-	if p.Name == "" {
-		p.Name = p.ID
-	}
-	if len(p.Name) > 128 {
-		return store.Resource{}, invalid("resource name must be at most 128 characters")
-	}
-	if err := s.validateAudience(p.Audience); err != nil {
-		return store.Resource{}, err
-	}
-	scopes, err := validateResourceScopes(p.Scopes)
+	nr, err := s.validateResource(p)
 	if err != nil {
 		return store.Resource{}, err
 	}
-	roles, err := validateRoles(p.Roles, scopes)
-	if err != nil {
-		return store.Resource{}, err
-	}
-	r, err := s.st.CreateResource(ctx, store.Resource{
-		ID: p.ID, Name: p.Name, Audience: p.Audience, Scopes: scopes, Roles: roles,
-	})
+	r, err := s.st.CreateResource(ctx, nr)
 	if errors.Is(err, store.ErrConflict) {
 		return store.Resource{}, fmt.Errorf("resource with that id or audience: %w", ErrConflict)
 	}
@@ -103,6 +85,11 @@ func (s *Service) ListResources(ctx context.Context) ([]store.Resource, error) {
 
 // DeleteResource removes a resource and, with it, its roles and assignments.
 func (s *Service) DeleteResource(ctx context.Context, id string) error {
+	if r, err := s.st.ResourceByID(ctx, id); err == nil && !r.Builtin {
+		if err := s.checkScopesUnused(ctx, r.Scopes); err != nil {
+			return err
+		}
+	}
 	err := s.st.DeleteResource(ctx, id)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -230,4 +217,30 @@ func (s *Service) ResourceScopes(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// validateResource applies every business rule to p and returns the resource
+// to store.
+func (s *Service) validateResource(p CreateResourceParams) (store.Resource, error) {
+	if err := validateIdentifier("resource id", p.ID); err != nil {
+		return store.Resource{}, err
+	}
+	if p.Name == "" {
+		p.Name = p.ID
+	}
+	if len(p.Name) > 128 {
+		return store.Resource{}, invalid("resource name must be at most 128 characters")
+	}
+	if err := s.validateAudience(p.Audience); err != nil {
+		return store.Resource{}, err
+	}
+	scopes, err := validateResourceScopes(p.Scopes)
+	if err != nil {
+		return store.Resource{}, err
+	}
+	roles, err := validateRoles(p.Roles, scopes)
+	if err != nil {
+		return store.Resource{}, err
+	}
+	return store.Resource{ID: p.ID, Name: p.Name, Audience: p.Audience, Scopes: scopes, Roles: roles}, nil
 }

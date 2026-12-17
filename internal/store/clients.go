@@ -159,3 +159,55 @@ func (s *Store) OriginAllowed(ctx context.Context, origin string) (bool, error) 
 		                WHERE uri = ?1 OR substr(uri, 1, length(?1) + 1) = ?1 || '/')`, origin).Scan(&ok)
 	return ok, err
 }
+
+// UpdateClient replaces a client's name, scopes, grant types and redirect URIs
+// atomically. The secret is not touched (see SetClientSecretHash). Returns
+// ErrNotFound if the client does not exist.
+func (s *Store) UpdateClient(ctx context.Context, c Client) (Client, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Client{}, err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx,
+		`UPDATE clients SET name = ?, scopes = ?, grant_types = ? WHERE id = ?`,
+		c.Name, strings.Join(c.Scopes, " "), strings.Join(c.GrantTypes, " "), c.ID)
+	if err != nil {
+		return Client{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Client{}, err
+	} else if n == 0 {
+		return Client{}, ErrNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM client_redirect_uris WHERE client_id = ?`, c.ID); err != nil {
+		return Client{}, err
+	}
+	for _, uri := range c.RedirectURIs {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO client_redirect_uris (client_id, uri) VALUES (?, ?)`, c.ID, uri); err != nil {
+			return Client{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Client{}, err
+	}
+	return s.ClientByID(ctx, c.ID)
+}
+
+// SetClientSecretHash replaces the secret of a confidential client. Returns
+// ErrNotFound if the client does not exist or is public.
+func (s *Store) SetClientSecretHash(ctx context.Context, id, hash string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE clients SET secret_hash = ? WHERE id = ? AND secret_hash IS NOT NULL`, hash, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

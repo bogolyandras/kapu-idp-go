@@ -140,6 +140,9 @@ func (c *CLI) clientAdd(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(cl.Scopes) != 1 || cl.Scopes[0] != "admin:config" {
+		fmt.Fprintln(c.Err, "warning: only the bootstrap client (scope admin:config only) should be created here; manage other clients with the admin API (Terraform), or they will not be in its state")
+	}
 	fmt.Fprintf(c.Out, "created client %s\n", cl.ID)
 	if secret != "" {
 		fmt.Fprintf(c.Out, "client secret (shown once, store it now): %s\n", secret)

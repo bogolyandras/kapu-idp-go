@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phases 1 to 5 are done, and phase 6 (resources and roles) is under way: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, the `/token` endpoint, and the OIDC surface (signed JWT access and ID tokens, discovery, JWKS, `/userinfo`). Resources, roles and assignments exist in the store and service layer and drive token scopes and audiences, but nothing can create them on a running server yet (that is the admin API); the admin API and hardening (revocation, key rotation) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Early stage. Phases 1 to 7 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, the `/token` endpoint, and the OIDC surface (signed JWT access and ID tokens, discovery, JWKS, `/userinfo`). Resources, roles and assignments drive token scopes and audiences, and the admin REST API (`/admin/api/v1`, see [docs/admin-api.md](docs/admin-api.md)) manages clients, resources, users and assignments. Hardening (revocation, key rotation) is not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -25,7 +25,7 @@ Then open http://localhost:8080.
 The same binary has admin subcommands. They open the SQLite file directly, so run them where the database lives (e.g. `docker exec -i <container> kapu-idp-go ...`, with the same `KAPU_DB_PATH`). With no subcommand the server starts.
 
 ```sh
-# The first admin. There is no bootstrap user; only admins exist until the admin API (phase 6).
+# The first admin. There is no bootstrap user; regular users are created through the admin API.
 # The password is prompted (twice, no echo); with piped stdin one line is read instead.
 kapu-idp-go admin-user add --username alice --email alice@example.com
 
@@ -43,7 +43,7 @@ kapu-idp-go client delete my-app
 kapu-idp-go client add --id terraform --scope admin:config
 ```
 
-Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `admin:config` and `admin:users`. A client may also list scopes defined by resources (for example `billing:read`); scope names are unique across resources. `admin:config` (manage clients and resources) is for confidential machine clients and needs no `openid`; `admin:users` (manage users) is for the separate admin web app. There is no admin UI in this server: administration happens in another app that signs in through this IdP. The admin API is not built yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `admin:config` and `admin:users`. A client may also list scopes defined by resources (for example `billing:read`); scope names are unique across resources. `admin:config` (manage clients and resources) is for confidential machine clients and needs no `openid`; `admin:users` (manage users) is for the separate admin web app. There is no admin UI in this server: administration happens in another app that signs in through this IdP. Use the CLI only for the bootstrap: the first admin and the `terraform` client (scope `admin:config` only); `client add` warns for anything else, because clients created by hand are not in Terraform state. Everything else goes through the [admin API](docs/admin-api.md).
 
 ## Login
 
@@ -85,6 +85,7 @@ Environment variables:
 |---|---|---|
 | `KAPU_ADDR` | `:8080` | Listen address |
 | `KAPU_ISSUER` | `http://localhost:8080` | Public base URL (OIDC issuer). Must be `https` unless it points at localhost |
+| `KAPU_ADMIN_ADDR` | *(empty)* | Optional separate listen address for the admin API (e.g. `127.0.0.1:9090`). When set, the admin API is **not** served on `KAPU_ADDR`. Tokens and their audience (`<issuer>/admin/api`) are the same either way |
 | `KAPU_DB_PATH` | `kapu.db` | SQLite database file (created on first start, migrations run automatically) |
 
 In Docker, keep the database on a volume, e.g. `-e KAPU_DB_PATH=/data/kapu.db -v kapu-data:/data` (the image runs as `nonroot`, so the volume must be writable by that user).

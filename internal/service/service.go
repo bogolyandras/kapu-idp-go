@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"kapu-idp-go/internal/crypto"
@@ -118,37 +117,10 @@ type CreateClientParams struct {
 // CreateClient validates and stores a client. For confidential clients it
 // returns the generated secret, which is not stored and cannot be retrieved later.
 func (s *Service) CreateClient(ctx context.Context, p CreateClientParams) (store.Client, string, error) {
-	if err := validateIdentifier("client id", p.ID); err != nil {
-		return store.Client{}, "", err
-	}
-	if p.Name == "" {
-		p.Name = p.ID
-	}
-	if len(p.Name) > 128 {
-		return store.Client{}, "", invalid("client name must be at most 128 characters")
-	}
-	owners, err := s.st.ScopeOwners(ctx)
+	c, err := s.validateClient(ctx, p)
 	if err != nil {
 		return store.Client{}, "", err
 	}
-	scopes, err := validateScopes(p.Scopes, p.Confidential, func(sc string) bool { _, ok := owners[sc]; return ok })
-	if err != nil {
-		return store.Client{}, "", err
-	}
-	grants, err := validateGrants(p.GrantTypes, scopes, p.Confidential)
-	if err != nil {
-		return store.Client{}, "", err
-	}
-	var uris []string
-	if slices.Contains(grants, GrantAuthorizationCode) { // clients without that grant have no browser flow
-		if uris, err = validateRedirectURIs(p.RedirectURIs); err != nil {
-			return store.Client{}, "", err
-		}
-	} else if len(p.RedirectURIs) > 0 {
-		return store.Client{}, "", invalid("a client without the authorization_code grant must not have redirect URIs")
-	}
-
-	c := store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, GrantTypes: grants, RedirectURIs: uris}
 	var secret string
 	if p.Confidential {
 		if secret, err = crypto.RandomToken(32); err != nil {

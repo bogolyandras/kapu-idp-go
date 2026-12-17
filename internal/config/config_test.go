@@ -39,3 +39,14 @@ func TestLoadRejectsBadIssuer(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadAdminAddr(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.AdminAddr != "" {
+		t.Fatalf("default: %+v, %v", c, err)
+	}
+	c, err = Load(env(map[string]string{"KAPU_ADMIN_ADDR": "127.0.0.1:9090"}))
+	if err != nil || c.AdminAddr != "127.0.0.1:9090" {
+		t.Fatalf("set: %+v, %v", c, err)
+	}
+}

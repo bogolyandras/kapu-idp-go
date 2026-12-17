@@ -26,7 +26,8 @@ internal/service             business rules shared by CLI, web and the future ad
 internal/cli                 admin subcommands (admin-user, client)
 internal/crypto              argon2id password hashing, random tokens, SHA-256 token hashing
 internal/store               SQLite persistence; embedded SQL migrations in internal/store/migrations
-internal/web                 HTTP handlers
+internal/web                 HTTP handlers (login, OAuth/OIDC endpoints)
+internal/admin               admin REST API (/admin/api/v1), a resource server for admin:config / admin:users tokens
 ```
 
 ## Conventions
@@ -73,7 +74,11 @@ Profile: authorization code + PKCE (S256 only); `client_credentials` for machine
 6. **Resources and roles** (done except admin-API management): tables for resources, their scopes and roles, and user assignments; token scopes and `aud` are derived from them. Admin scopes are mapped onto the built-in admin resource.
    - Built in 6a-6c: migrations 005/006, store and service layers, built-in `admin` resource seeded at startup. **Scope names are globally unique** (unique index), so the scopes in a token determine its single resource; there is no RFC 8707 `resource` parameter and no `roles` claim. `aud` is derived in `service/scopes.go` (resource audience, plus the issuer when `openid` is present; admin scopes use `<issuer>/admin/api`). `/userinfo` verifies with the issuer as audience, resource servers use `VerifyAccessTokenFor`. Users only get resource scopes their roles grant; `admin:config` is never issued to users; refresh revokes the family when the user no longer holds a scope.
    - Not done: `client_credentials` still only issues `admin:config` (no machine access to other resources), and nothing but tests can create resources or assignments until the admin API (phase 7); resource update/replace is not implemented.
-7. **Admin API**: `/admin/api/v1/...` (optionally on its own `KAPU_ADMIN_ADDR`), a resource server that validates the IdP's own access tokens and checks `admin:config` or `admin:users` per route. Idempotent PUTs with caller-chosen IDs. The Terraform provider and the admin web app live in separate repos.
+7. **Admin API (done)**: `/admin/api/v1/...` (optionally on its own `KAPU_ADMIN_ADDR`), a resource server that validates the IdP's own access tokens and checks `admin:config` or `admin:users` per route. Idempotent PUTs with caller-chosen IDs. The Terraform provider and the admin web app live in separate repos.
+   - Package `internal/admin`; docs in `docs/admin-api.md`. `service.AuthenticateAdmin` verifies the token (audience `<issuer>/admin/api`) and re-checks that the client still exists and lists the scope, that `admin:config` has no `sub`, and that an `admin:users` subject is still an admin. Resources and their roles are readable with either scope; clients only with `admin:config`; users only with `admin:users`.
+   - `PutClient`/`PutResource` in `service/admin.go` are the PUT use cases (client type is immutable; the built-in resource is read-only; a resource scope cannot be removed or its resource deleted while a client lists it, otherwise it would degrade to a plain OIDC scope). Password reset ends the user's sessions, codes and refresh tokens. Admin users cannot be deleted via the API.
+   - `client add` stays as a bootstrap/recovery tool and warns on stderr when the client is anything but `admin:config` only.
+   - Still open: `client_credentials` only issues `admin:config`, so machine clients cannot get tokens for other resources; no update of users (email, rename) and no paging of lists.
 8. **Hardening**: `/revoke`, `/introspect`, RP-initiated logout, rate limiting, key rotation, expired-row cleanup (including expired sessions).
    - Open: `KAPU_ISSUER` defaults to `http://localhost:8080` when unset, so a forgotten variable in production silently yields a localhost issuer. Kept for now (easy local dev); consider requiring it when the listen address is not loopback, or at least logging a warning. Also, the built-in admin resource stores its audience (`<issuer>/admin/api`) when first seeded and is not updated if the issuer changes later.
 

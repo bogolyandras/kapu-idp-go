@@ -253,3 +253,130 @@ func (s *Store) ScopeOwners(ctx context.Context) (map[string]ScopeOwner, error) 
 	}
 	return out, rows.Err()
 }
+
+// Assignment is a role a user holds on a resource.
+type Assignment struct {
+	ResourceID string
+	Role       string
+}
+
+// UserAssignments returns every role the user holds, ordered by resource and role.
+func (s *Store) UserAssignments(ctx context.Context, userID string) ([]Assignment, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT resource_id, role FROM user_roles WHERE user_id = ? ORDER BY resource_id, role`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Assignment
+	for rows.Next() {
+		var a Assignment
+		if err := rows.Scan(&a.ResourceID, &a.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ReplaceResource makes an existing resource equal to r (name, audience,
+// scopes, roles and their scopes) in one transaction. Roles that remain keep
+// their user assignments; roles that disappear lose theirs. Returns
+// ErrNotFound if it does not exist, ErrProtected if it is built in and
+// ErrConflict if the audience or a new scope name is taken.
+func (s *Store) ReplaceResource(ctx context.Context, r Resource) (Resource, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Resource{}, err
+	}
+	defer tx.Rollback()
+
+	var builtin bool
+	err = tx.QueryRowContext(ctx, `SELECT builtin FROM resources WHERE id = ?`, r.ID).Scan(&builtin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Resource{}, ErrNotFound
+	}
+	if err != nil {
+		return Resource{}, err
+	}
+	if builtin {
+		return Resource{}, ErrProtected
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE resources SET name = ?, audience = ? WHERE id = ?`, r.Name, r.Audience, r.ID); err != nil {
+		if isConflict(err) {
+			return Resource{}, ErrConflict
+		}
+		return Resource{}, err
+	}
+	oldScopes, err := txStrings(ctx, tx, `SELECT name FROM resource_scopes WHERE resource_id = ?`, r.ID)
+	if err != nil {
+		return Resource{}, err
+	}
+	oldRoles, err := txStrings(ctx, tx, `SELECT name FROM resource_roles WHERE resource_id = ?`, r.ID)
+	if err != nil {
+		return Resource{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM role_scopes WHERE resource_id = ?`, r.ID); err != nil {
+		return Resource{}, err
+	}
+	for _, sc := range oldScopes {
+		if !slices.Contains(r.Scopes, sc) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM resource_scopes WHERE resource_id = ? AND name = ?`, r.ID, sc); err != nil {
+				return Resource{}, err
+			}
+		}
+	}
+	for _, name := range oldRoles {
+		if !slices.ContainsFunc(r.Roles, func(x Role) bool { return x.Name == name }) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM resource_roles WHERE resource_id = ? AND name = ?`, r.ID, name); err != nil {
+				return Resource{}, err
+			}
+		}
+	}
+	for _, sc := range r.Scopes {
+		if slices.Contains(oldScopes, sc) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO resource_scopes (resource_id, name) VALUES (?, ?)`, r.ID, sc); err != nil {
+			if isConflict(err) {
+				return Resource{}, ErrConflict
+			}
+			return Resource{}, err
+		}
+	}
+	for _, role := range r.Roles {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO resource_roles (resource_id, name) VALUES (?, ?)`, r.ID, role.Name); err != nil {
+			return Resource{}, err
+		}
+		for _, sc := range role.Scopes {
+			if !slices.Contains(r.Scopes, sc) {
+				return Resource{}, ErrNotFound
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO role_scopes (resource_id, role, scope) VALUES (?, ?, ?)`, r.ID, role.Name, sc); err != nil {
+				return Resource{}, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Resource{}, err
+	}
+	return s.ResourceByID(ctx, r.ID)
+}
+
+// txStrings is queryStrings inside a transaction.
+func txStrings(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

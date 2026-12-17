@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/term"
 
+	"kapu-idp-go/internal/admin"
 	"kapu-idp-go/internal/cli"
 	"kapu-idp-go/internal/config"
 	"kapu-idp-go/internal/service"
@@ -54,22 +55,47 @@ func main() {
 	}
 	defer st.Close()
 
-	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           web.NewHandler(st, svc, strings.HasPrefix(cfg.Issuer, "https://")),
-		ReadHeaderTimeout: 10 * time.Second,
+	handler := web.NewHandler(st, svc, strings.HasPrefix(cfg.Issuer, "https://"))
+	adminHandler := admin.NewHandler(svc)
+	var servers []*http.Server
+	if cfg.AdminAddr == "" {
+		mux := http.NewServeMux()
+		mux.Handle(admin.Prefix+"/", adminHandler)
+		mux.Handle("/", handler)
+		handler = mux
+	} else {
+		mux := http.NewServeMux()
+		mux.Handle(admin.Prefix+"/", adminHandler)
+		servers = append(servers, newServer(cfg.AdminAddr, mux))
 	}
+	servers = append(servers, newServer(cfg.Addr, handler))
+
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdownCtx)
+		for _, srv := range servers {
+			srv.Shutdown(shutdownCtx)
+		}
 	}()
 
 	log.Printf("issuer %s, listening on %s, database %s", cfg.Issuer, cfg.Addr, cfg.DBPath)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatal(err)
+	if cfg.AdminAddr != "" {
+		log.Printf("admin API listening on %s", cfg.AdminAddr)
 	}
+	errc := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() { errc <- srv.ListenAndServe() }()
+	}
+	for range servers {
+		if err := <-errc; err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}
+}
+
+func newServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 }
 
 // readPassword prompts on a terminal (twice, without echo). When stdin is not
