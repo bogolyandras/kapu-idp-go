@@ -37,6 +37,56 @@ Access tokens last 10 minutes. On each request the client (and, for `admin:users
 
 `PUT` is idempotent: the caller chooses the ID and sending the same body again changes nothing. Conflicts (an audience or scope name used by another resource) are `409`.
 
+## Responses
+
+Request bodies must be `application/json` (else `415`), at most 1 MiB, with no unknown fields. Do not send `id` in a body: it comes from the path. Lists are never `null` (an empty one is `[]`), and timestamps are RFC 3339 in UTC.
+
+**Client** (`GET /clients/{id}`, `PUT /clients/{id}`, and the items of `GET /clients`, which is `{"clients": [...]}`):
+
+```json
+{"id": "orders-svc", "name": "Orders service", "confidential": true,
+ "scopes": ["billing:read"], "grant_types": ["client_credentials"],
+ "redirect_uris": [], "post_logout_redirect_uris": [],
+ "created_at": "2026-12-17T10:00:00Z"}
+```
+
+`name` defaults to the ID, and `grant_types` to a value derived from the scopes, so a PUT that leaves them out returns the defaults. Only the `201` response of a new confidential client also has `"client_secret"`. `POST /clients/{id}/secret` answers `200 {"client_secret": "..."}`. The secret is never returned again.
+
+**Resource** (`GET /resources/{id}`, `PUT /resources/{id}`, and the items of `GET /resources`, which is `{"resources": [...]}`):
+
+```json
+{"id": "billing", "name": "billing", "audience": "https://billing.example.com", "builtin": false,
+ "scopes": ["billing:read", "billing:write"],
+ "roles": [{"name": "viewer", "scopes": ["billing:read"]}],
+ "created_at": "2026-12-17T10:00:00Z"}
+```
+
+**User** (`GET /users/{id}`, `POST /users` with `201` and a `Location` header, and the items of `GET /users`, which is `{"users": [...]}`):
+
+```json
+{"id": "…", "username": "bob", "email": "bob@example.com", "is_admin": false, "created_at": "2026-12-17T10:00:00Z"}
+```
+
+**Role assignments** (`GET /users/{id}/roles`): `{"roles": [{"resource": "billing", "role": "viewer"}]}`.
+
+`DELETE`, `PUT /users/{id}/password` and the role `PUT`/`DELETE` answer `204` with no body.
+
+**Errors** are `{"error": "<code>", "message": "..."}`:
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `invalid_request` | validation failed, malformed JSON, unknown field |
+| 401 | `unauthorized` | no bearer token |
+| 401 | `invalid_token` | the token is invalid, expired, or its client or user is gone |
+| 403 | `insufficient_scope` | a valid token without the scope the route needs |
+| 403 | `protected` | the built-in resource, or an admin user |
+| 404 | `not_found` | |
+| 409 | `conflict` | an ID, audience or scope name is already used |
+| 415 | `invalid_request` | the content type is not `application/json` |
+| 500 | `server_error` | generic; details are only in the server log |
+
+The `401` and `403` token errors also carry a `WWW-Authenticate` header.
+
 ## CORS
 
 The admin app may run on another origin. `OPTIONS` preflights are answered for the origin of any registered redirect URI, and a response carries `Access-Control-Allow-Origin` only for the origins of the redirect URIs of the client the token was issued to. Never `*`.
