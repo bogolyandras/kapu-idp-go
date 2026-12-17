@@ -192,8 +192,9 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	}
 }
 
-// ResetPassword sets a new password and ends the user's sessions and refresh
-// tokens. Access tokens already issued live out their short lifetime.
+// ResetPassword sets a new password and ends the user's sessions, pending auth
+// codes and refresh tokens. Access tokens already issued live out their short
+// lifetime.
 func (s *Service) ResetPassword(ctx context.Context, id, password string) error {
 	if err := validatePassword(password); err != nil {
 		return err

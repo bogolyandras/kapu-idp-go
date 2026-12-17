@@ -30,7 +30,7 @@ Access tokens last 10 minutes. On each request the client (and, for `admin:users
 | `GET /users`, `GET /users/{id}` | users | Never includes password hashes |
 | `POST /users` | users | Body: `username`, `email`, `password`. Always a regular user: there is no `is_admin` field and a request that sets it is `400`. Admins are created with the CLI |
 | `DELETE /users/{id}` | users | Not for admins (`403`) |
-| `PUT /users/{id}/password` | users | Body: `password`. Ends the user's sessions and refresh tokens |
+| `PUT /users/{id}/password` | users | Body: `password`. Ends the user's sessions, pending auth codes and refresh tokens |
 | `GET /users/{id}/roles` | users | |
 | `PUT /users/{id}/roles/{resource}/{role}` | users | Idempotent, `204` |
 | `DELETE /users/{id}/roles/{resource}/{role}` | users | `204`, or `404` if not assigned |
