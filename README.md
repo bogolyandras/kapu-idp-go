@@ -57,6 +57,8 @@ An unknown client or unregistered redirect URI shows an error page and never red
 
 ## Token endpoint
 
+For building a client against this API, see [docs/integration.md](docs/integration.md).
+
 `POST /token` (form-encoded body; parameters in the URL query are ignored). Clients authenticate with HTTP Basic (`client_secret_basic`) or `client_id` + `client_secret` in the body (`client_secret_post`); public clients send only `client_id`. Each client has an allowed-grants list (`authorization_code`, `refresh_token`, `client_credentials`) and gets `unauthorized_client` for any other.
 
 - `authorization_code`: needs `code`, the exact `redirect_uri` of the authorize request and the PKCE `code_verifier`. A code works once; replaying it revokes the refresh tokens issued from it.
