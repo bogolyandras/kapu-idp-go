@@ -90,8 +90,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_request", err.Error())
 		return
 	}
-	if _, err := service.AuthorizeScopes(client, nil, q.Get("scope")); err != nil {
-		fail("invalid_scope", "scope is missing openid or not allowed for this client")
+	if _, err := s.svc.AuthorizeScopes(r.Context(), client, nil, q.Get("scope")); errors.Is(err, service.ErrInvalidScope) {
+		fail("invalid_scope", "scope is missing openid, not allowed for this client, or spans more than one resource")
+		return
+	} else if err != nil {
+		s.serverError(w, r, "authorize scopes", err)
 		return
 	}
 
@@ -138,9 +141,13 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	scopes, err := service.AuthorizeScopes(client, user, q.Get("scope"))
-	if err != nil {
+	scopes, err := s.svc.AuthorizeScopes(r.Context(), client, user, q.Get("scope"))
+	if errors.Is(err, service.ErrInvalidScope) {
 		fail("invalid_scope", "scope is not allowed for this user")
+		return
+	}
+	if err != nil {
+		s.serverError(w, r, "authorize scopes", err)
 		return
 	}
 	code, err := s.st.CreateAuthCode(r.Context(), store.AuthCode{

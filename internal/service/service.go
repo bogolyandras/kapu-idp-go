@@ -127,7 +127,11 @@ func (s *Service) CreateClient(ctx context.Context, p CreateClientParams) (store
 	if len(p.Name) > 128 {
 		return store.Client{}, "", invalid("client name must be at most 128 characters")
 	}
-	scopes, err := validateScopes(p.Scopes, p.Confidential)
+	owners, err := s.st.ScopeOwners(ctx)
+	if err != nil {
+		return store.Client{}, "", err
+	}
+	scopes, err := validateScopes(p.Scopes, p.Confidential, func(sc string) bool { _, ok := owners[sc]; return ok })
 	if err != nil {
 		return store.Client{}, "", err
 	}

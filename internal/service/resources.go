@@ -214,3 +214,20 @@ func validateRoles(in []RoleParams, declared []string) ([]store.Role, error) {
 	}
 	return out, nil
 }
+
+// ResourceScopes returns the scopes defined by resources (not the admin ones,
+// which are not for ordinary clients), sorted.
+func (s *Service) ResourceScopes(ctx context.Context) ([]string, error) {
+	owners, err := s.st.ScopeOwners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for sc, o := range owners {
+		if o.ResourceID != AdminResourceID {
+			out = append(out, sc)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}

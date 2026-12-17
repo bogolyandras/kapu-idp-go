@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -113,4 +116,80 @@ func TestAssignRoles(t *testing.T) {
 	if err := s.DeleteResource(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("delete unknown: %v", err)
 	}
+}
+
+func TestAccessTokenAudience(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	if _, err := s.CreateResource(ctx, CreateResourceParams{ID: "billing", Audience: "https://billing.example.com", Scopes: []string{"read"}}); err != nil {
+		t.Fatal(err)
+	}
+	aud := func(scope string) any {
+		t.Helper()
+		tok, err := s.mintAccessToken(ctx, "u1", "app", scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, claims := parseUnverified(t, tok)
+		return claims["aud"]
+	}
+	if got := aud("openid"); got != "http://localhost:8080" {
+		t.Errorf("openid: %v", got)
+	}
+	if got := aud("read"); got != "https://billing.example.com" {
+		t.Errorf("resource only: %v", got)
+	}
+	if got, _ := aud("openid read").([]any); len(got) != 2 || got[0] != "https://billing.example.com" || got[1] != "http://localhost:8080" {
+		t.Errorf("openid + resource: %v", got)
+	}
+	if got := aud("admin:config"); got != "http://localhost:8080/admin/api" {
+		t.Errorf("admin: %v", got)
+	}
+	if _, err := s.mintAccessToken(ctx, "u1", "app", "read admin:users"); err == nil {
+		t.Error("a token for two resources must not be minted")
+	}
+
+	// A resource server accepts only tokens that list its audience.
+	tok, _ := s.mintAccessToken(ctx, "u1", "app", "openid read")
+	if _, err := s.VerifyAccessTokenFor(ctx, tok, "https://billing.example.com"); err != nil {
+		t.Errorf("billing: %v", err)
+	}
+	if _, err := s.VerifyAccessTokenFor(ctx, tok, "http://localhost:8080/admin/api"); err != ErrInvalidToken {
+		t.Errorf("admin API must reject a billing token: %v", err)
+	}
+}
+
+func TestClientScopesIncludeResourceScopes(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t)
+	ok := []string{"https://app.example/cb"}
+	if _, _, err := s.CreateClient(ctx, CreateClientParams{ID: "a", RedirectURIs: ok, Scopes: []string{"openid", "read"}}); !isValidation(err) {
+		t.Fatalf("scope no resource defines: %v", err)
+	}
+	if _, err := s.CreateResource(ctx, CreateResourceParams{ID: "billing", Audience: "https://billing.example.com", Scopes: []string{"read"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateClient(ctx, CreateClientParams{ID: "a", RedirectURIs: ok, Scopes: []string{"openid", "read"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Another resource cannot reuse the name.
+	if _, err := s.CreateResource(ctx, CreateResourceParams{ID: "other", Audience: "https://other.example.com", Scopes: []string{"read"}}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate scope name: %v", err)
+	}
+}
+
+// parseUnverified decodes a JWT's header and claims without checking it.
+func parseUnverified(t *testing.T, tok string) (header, claims map[string]any) {
+	t.Helper()
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a JWT: %q", tok)
+	}
+	for i, dst := range []*map[string]any{&header, &claims} {
+		b, err := base64.RawURLEncoding.DecodeString(parts[i])
+		if err != nil || json.Unmarshal(b, dst) != nil {
+			t.Fatalf("bad JWT part %d", i)
+		}
+	}
+	return header, claims
 }

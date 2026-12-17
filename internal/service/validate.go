@@ -112,14 +112,15 @@ var knownScopes = map[string]bool{
 	scopeAdminConfig: true, scopeAdminUsers: true,
 }
 
-// validateScopes checks scopes against the known set. Whether openid is
+// validateScopes checks scopes against the built-in set and the scopes defined
+// by resources. Whether openid is
 // required depends on the grants and is checked by validateGrants.
-func validateScopes(in []string, confidential bool) ([]string, error) {
+func validateScopes(in []string, confidential bool, isResourceScope func(string) bool) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
 	for _, s := range in {
-		if !knownScopes[s] {
-			return nil, invalid("unknown scope %q (allowed: openid, profile, email, offline_access, admin:config, admin:users)", s)
+		if !knownScopes[s] && !isResourceScope(s) {
+			return nil, invalid("unknown scope %q (allowed: openid, profile, email, offline_access, admin:config, admin:users, or a scope defined by a resource)", s)
 		}
 		if !seen[s] {
 			seen[s] = true

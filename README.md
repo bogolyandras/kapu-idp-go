@@ -10,7 +10,7 @@ A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https
 
 ## Status
 
-Early stage. Phases 1 to 5 are done: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, the `/token` endpoint, and the OIDC surface (signed JWT access and ID tokens, discovery, JWKS, `/userinfo`). Resources and roles, the admin API and hardening (revocation, key rotation) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Early stage. Phases 1 to 5 are done, and phase 6 (resources and roles) is under way: configuration, SQLite storage with migrations, argon2id password hashing, a `/health` endpoint, `/login` and `/logout` with sessions, the `/authorize` endpoint (issues authorization codes), CLI commands to manage admin users and clients, the `/token` endpoint, and the OIDC surface (signed JWT access and ID tokens, discovery, JWKS, `/userinfo`). Resources, roles and assignments exist in the store and service layer and drive token scopes and audiences, but nothing can create them on a running server yet (that is the admin API); the admin API and hardening (revocation, key rotation) are not implemented yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Run
 
@@ -43,7 +43,7 @@ kapu-idp-go client delete my-app
 kapu-idp-go client add --id terraform --scope admin:config
 ```
 
-Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `admin:config` and `admin:users`. `admin:config` (manage clients and resources) is for confidential machine clients and needs no `openid`; `admin:users` (manage users) is for the separate admin web app. There is no admin UI in this server: administration happens in another app that signs in through this IdP. The admin API is not built yet; see the roadmap in [AGENTS.md](AGENTS.md).
+Allowed scopes are `openid` (required), `profile`, `email`, `offline_access`, `admin:config` and `admin:users`. A client may also list scopes defined by resources (for example `billing:read`); scope names are unique across resources. `admin:config` (manage clients and resources) is for confidential machine clients and needs no `openid`; `admin:users` (manage users) is for the separate admin web app. There is no admin UI in this server: administration happens in another app that signs in through this IdP. The admin API is not built yet; see the roadmap in [AGENTS.md](AGENTS.md).
 
 ## Login
 
@@ -70,7 +70,7 @@ Responses are `Cache-Control: no-store`; errors are the RFC 6749 JSON (`invalid_
 ### Tokens, discovery and `/userinfo`
 
 - **Signing key:** one ES256 (P-256) key, generated on first use and stored in `signing_keys` as PKCS#8 DER. It is not encrypted at rest, so protect the database file like a private key. Rotation is phase 8.
-- **Access token** (JWT, header `typ: at+jwt`): `iss`, `aud`, `client_id`, `scope`, `iat`, `exp`, `jti`, plus `sub` (the user ID) for user tokens. Machine tokens (`client_credentials`) have no `sub`. Until phase 6 adds resources, `aud` is the issuer.
+- **Access token** (JWT, header `typ: at+jwt`): `iss`, `aud`, `client_id`, `scope`, `iat`, `exp`, `jti`, plus `sub` (the user ID) for user tokens. Machine tokens (`client_credentials`) have no `sub`. `aud` comes from the scopes: a resource scope puts that resource's audience in `aud`, `admin:*` scopes use `<issuer>/admin/api`, and with `openid` the issuer is added too (so `aud` can be an array and the token also works at `/userinfo`). A token is for one resource: a request mixing scopes of two resources is `invalid_scope`. A user only gets a resource scope if one of their roles grants it, and a refresh token stops working (`invalid_grant`) once the user loses the role (or admin rights) behind a scope it carries.
 - **ID token** (JWT): `iss`, `sub`, `aud` (the client ID), `iat`, `exp`, `auth_time` and `nonce` if the authorize request had one. It is returned from `authorization_code` and, without `nonce`, from `refresh_token`; never for `client_credentials`. Profile and email claims are only in `/userinfo`.
 - `GET /.well-known/openid-configuration` and `GET /jwks` are public and readable from any origin.
 - `GET` or `POST /userinfo` takes `Authorization: Bearer <access token>` (never a query or body parameter). It returns `sub`, plus `preferred_username` with the `profile` scope and `email` with the `email` scope. Every failure is a bare 401 with `WWW-Authenticate: Bearer`: bad signature, expired, machine token, ID token, deleted user. CORS follows `/token`: only the origins of the token's client.

@@ -37,9 +37,12 @@ func (s *Service) sign(ctx context.Context, typ string, claims jwt.MapClaims) (s
 }
 
 // mintAccessToken signs an access token. userID is empty for machine tokens,
-// which carry client_id only. Until phase 6 derives the audience from
-// resources, aud is the issuer itself (the IdP serves /userinfo).
+// which carry client_id only. aud is derived from the scopes (see tokenAudience).
 func (s *Service) mintAccessToken(ctx context.Context, userID, clientID, scope string) (string, error) {
+	aud, err := s.tokenAudience(ctx, strings.Fields(scope))
+	if err != nil {
+		return "", err
+	}
 	jti, err := crypto.RandomToken(16)
 	if err != nil {
 		return "", err
@@ -47,7 +50,7 @@ func (s *Service) mintAccessToken(ctx context.Context, userID, clientID, scope s
 	now := time.Now().UTC()
 	claims := jwt.MapClaims{
 		"iss":       s.issuer,
-		"aud":       s.issuer,
+		"aud":       aud,
 		"client_id": clientID,
 		"scope":     scope,
 		"iat":       now.Unix(),
@@ -85,9 +88,17 @@ type AccessClaims struct {
 	Scopes   []string
 }
 
-// VerifyAccessToken checks the signature (ES256 only, against our own keys),
-// the type, issuer, audience and expiry of an access token issued by this IdP.
+// VerifyAccessToken verifies an access token for this IdP itself (/userinfo):
+// its audience must include the issuer.
 func (s *Service) VerifyAccessToken(ctx context.Context, raw string) (AccessClaims, error) {
+	return s.VerifyAccessTokenFor(ctx, raw, s.issuer)
+}
+
+// VerifyAccessTokenFor checks the signature (ES256 only, against our own keys),
+// the type, issuer, audience and expiry of an access token issued by this IdP.
+// audience is the one the caller is a resource server for; the token's aud
+// may list others too.
+func (s *Service) VerifyAccessTokenFor(ctx context.Context, raw, audience string) (AccessClaims, error) {
 	var claims jwt.MapClaims
 	tok, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
@@ -98,7 +109,7 @@ func (s *Service) VerifyAccessToken(ctx context.Context, raw string) (AccessClai
 	},
 		jwt.WithValidMethods([]string{SigningAlg}),
 		jwt.WithIssuer(s.issuer),
-		jwt.WithAudience(s.issuer),
+		jwt.WithAudience(audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuedAt(),
 		jwt.WithLeeway(clockSkew),

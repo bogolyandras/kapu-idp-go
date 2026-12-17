@@ -30,7 +30,8 @@ type Resource struct {
 
 // CreateResource inserts a resource with its scopes and roles atomically.
 // Every scope a role lists must be one of r.Scopes (else ErrNotFound).
-// Returns ErrConflict if the ID or audience is taken.
+// Returns ErrConflict if the ID or audience is taken, or a scope name is
+// already defined by another resource (scope names are unique across resources).
 func (s *Store) CreateResource(ctx context.Context, r Resource) (Resource, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -46,9 +47,17 @@ func (s *Store) CreateResource(ctx context.Context, r Resource) (Resource, error
 		}
 		return Resource{}, err
 	}
+	var declared []string
 	for _, sc := range r.Scopes {
+		if slices.Contains(declared, sc) {
+			continue
+		}
+		declared = append(declared, sc)
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO resource_scopes (resource_id, name) VALUES (?, ?)`, r.ID, sc); err != nil {
+			`INSERT INTO resource_scopes (resource_id, name) VALUES (?, ?)`, r.ID, sc); err != nil {
+			if isConflict(err) { // the scope name belongs to another resource
+				return Resource{}, ErrConflict
+			}
 			return Resource{}, err
 		}
 	}
@@ -215,6 +224,32 @@ func (s *Store) queryStrings(ctx context.Context, query string, args ...any) ([]
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// ScopeOwner is the resource that defines a scope.
+type ScopeOwner struct {
+	ResourceID string
+	Audience   string
+}
+
+// ScopeOwners maps every resource-defined scope name to its resource.
+func (s *Store) ScopeOwners(ctx context.Context) (map[string]ScopeOwner, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT rs.name, r.id, r.audience FROM resource_scopes rs JOIN resources r ON r.id = rs.resource_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ScopeOwner{}
+	for rows.Next() {
+		var name string
+		var o ScopeOwner
+		if err := rows.Scan(&name, &o.ResourceID, &o.Audience); err != nil {
+			return nil, err
+		}
+		out[name] = o
 	}
 	return out, rows.Err()
 }

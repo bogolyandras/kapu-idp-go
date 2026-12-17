@@ -29,6 +29,13 @@ func publicCORS(w http.ResponseWriter) { w.Header().Set("Access-Control-Allow-Or
 // discovery serves the OpenID Provider Metadata (OpenID Connect Discovery 1.0).
 func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	iss := s.svc.Issuer()
+	scopes := []string{"openid", "profile", "email", "offline_access"}
+	resScopes, err := s.svc.ResourceScopes(r.Context())
+	if err != nil {
+		s.serverError(w, r, "discovery scopes", err)
+		return
+	}
+	scopes = append(scopes, resScopes...)
 	publicCORS(w)
 	writeJSON(w, "public, max-age=3600", map[string]any{
 		"issuer":                                iss,
@@ -42,7 +49,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"id_token_signing_alg_values_supported": []string{service.SigningAlg},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"scopes_supported":                      []string{"openid", "profile", "email", "offline_access"},
+		"scopes_supported":                      scopes,
 		"claims_supported":                      []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "preferred_username", "email"},
 	})
 }

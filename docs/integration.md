@@ -107,7 +107,7 @@ Response:
 }
 ```
 
-`access_token` and `id_token` are ES256 JWTs. Verify the `id_token` with the keys at `/jwks` (check `iss`, `aud` = your client ID, `exp` and the `nonce` you sent). Treat the `access_token` as opaque in your client: it is meant for the IdP's `/userinfo` and, later, for APIs. `GET /.well-known/openid-configuration` lists all endpoints, so OIDC libraries can be pointed at the issuer URL alone. `GET /userinfo` with `Authorization: Bearer <access_token>` returns `sub`, and `preferred_username` / `email` with the `profile` / `email` scopes.
+`access_token` and `id_token` are ES256 JWTs. Verify the `id_token` with the keys at `/jwks` (check `iss`, `aud` = your client ID, `exp` and the `nonce` you sent). Treat the `access_token` as opaque in your client: it is meant for the IdP's `/userinfo` and for APIs. An API checks the signature, `iss`, `exp` and that its own audience is in `aud` (a string or an array), then the `scope` claim. `GET /.well-known/openid-configuration` lists all endpoints, so OIDC libraries can be pointed at the issuer URL alone. `GET /userinfo` with `Authorization: Bearer <access_token>` returns `sub`, and `preferred_username` / `email` with the `profile` / `email` scopes.
 
 `refresh_token` is present only if the client has the `refresh_token` grant **and** the authorize request asked for `offline_access`.
 
@@ -190,7 +190,7 @@ Do **not** build against these; they are planned (see the roadmap in [AGENTS.md]
 
 | Missing | Effect today | Planned |
 |---|---|---|
-| Resources and roles, `aud` claim | No audience, no per-API scopes. | Phase 6 |
+| Creating resources, scopes and roles | Resources, roles and `aud` work, but there is no way to create them on a running server yet. | Phase 7 (admin API) |
 | Admin API (`/admin/api/v1/...`) | Nothing consumes `admin:config` or `admin:users` yet. Clients are created with the CLI only. | Phase 7 |
 | `/revoke`, `/introspect`, RP-initiated logout | Not available. Refresh tokens cannot be revoked by a client; a user's IdP session can only end through the IdP's own logout. | Phase 8 |
 | Non-admin users | Only admin users exist, created with `admin-user add`. | With the admin API |
@@ -199,7 +199,7 @@ Do **not** build against these; they are planned (see the roadmap in [AGENTS.md]
 
 ## What will change (**will change**)
 
-- The `aud` of access tokens: it is the issuer today and will come from resources in phase 6. The signing key will rotate in phase 8, so always fetch keys by `kid` from `/jwks` and re-fetch on an unknown `kid`; do not pin a key.
+- The `aud` of access tokens: it comes from the resource that owns the requested scopes, plus the issuer when `openid` is requested. The signing key will rotate in phase 8, so always fetch keys by `kid` from `/jwks` and re-fetch on an unknown `kid`; do not pin a key.
 - Admin API request shapes are not designed yet.
 
 ## Quick checklist for an app developer

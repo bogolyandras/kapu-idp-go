@@ -148,3 +148,19 @@ func TestDeleteResourceCascadesAndProtectsBuiltin(t *testing.T) {
 		t.Fatalf("builtin delete: %v", err)
 	}
 }
+
+func TestScopeNamesAreUniqueAcrossResources(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	if _, err := s.CreateResource(ctx, newAPI()); err != nil {
+		t.Fatal(err)
+	}
+	clash := Resource{ID: "other", Name: "o", Audience: "https://other.example.com", Scopes: []string{"invoices:read"}}
+	if _, err := s.CreateResource(ctx, clash); !errors.Is(err, ErrConflict) {
+		t.Fatalf("clashing scope: %v", err)
+	}
+	owners, err := s.ScopeOwners(ctx)
+	if err != nil || owners["invoices:write"] != (ScopeOwner{"billing", "https://billing.example.com"}) || len(owners) != 2 {
+		t.Fatalf("owners = %v, %v", owners, err)
+	}
+}

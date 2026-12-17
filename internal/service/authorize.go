@@ -5,7 +5,6 @@ import (
 	"errors"
 	"regexp"
 	"slices"
-	"strings"
 
 	"kapu-idp-go/internal/store"
 )
@@ -56,29 +55,4 @@ func ValidateNonce(nonce string) error {
 		return invalid("nonce must be at most %d characters", maxNonceLen)
 	}
 	return nil
-}
-
-// AuthorizeScopes checks the scopes requested at /authorize: openid is
-// required, all must be allowed for the client, and admin:users is only
-// available to admin users. Pass a nil user to check before login: the
-// user-dependent rule is then skipped and must be repeated once the user is
-// known. It returns the scopes de-duplicated and sorted.
-func AuthorizeScopes(c store.Client, user *store.User, requested string) ([]string, error) {
-	var out []string
-	for sc := range strings.FieldsSeq(requested) {
-		if !slices.Contains(c.Scopes, sc) {
-			return nil, ErrInvalidScope
-		}
-		if sc == scopeAdminUsers && user != nil && !user.IsAdmin {
-			return nil, ErrInvalidScope
-		}
-		if !slices.Contains(out, sc) {
-			out = append(out, sc)
-		}
-	}
-	if !slices.Contains(out, "openid") {
-		return nil, ErrInvalidScope
-	}
-	slices.Sort(out)
-	return out, nil
 }

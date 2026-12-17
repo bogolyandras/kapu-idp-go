@@ -170,7 +170,7 @@ func (s *Service) Refresh(ctx context.Context, c store.Client, token, scope stri
 		return TokenResponse{}, err
 	}
 	granted := strings.Fields(rt.Scope)
-	// The user may have lost admin rights since the token was issued.
+	// The user may have lost admin rights or a role since the token was issued.
 	u, err := s.st.UserByID(ctx, rt.UserID)
 	if errors.Is(err, store.ErrNotFound) {
 		return TokenResponse{}, errInvalidGrant
@@ -178,7 +178,9 @@ func (s *Service) Refresh(ctx context.Context, c store.Client, token, scope stri
 	if err != nil {
 		return TokenResponse{}, err
 	}
-	if slices.Contains(granted, scopeAdminUsers) && !u.IsAdmin {
+	if ok, err := s.userMayHold(ctx, u, granted); err != nil {
+		return TokenResponse{}, err
+	} else if !ok {
 		_ = s.st.RevokeRefreshFamily(ctx, rt.FamilyID)
 		return TokenResponse{}, errInvalidGrant
 	}
