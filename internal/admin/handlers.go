@@ -108,23 +108,25 @@ func (a *api) rotateSecret(w http.ResponseWriter, r *http.Request) {
 type roleBody struct {
 	Name   string   `json:"name"`
 	Scopes []string `json:"scopes"`
+	Groups []string `json:"groups"`
 }
 
 type resourceBody struct {
 	Name     string     `json:"name"`
 	Audience string     `json:"audience"`
 	Scopes   []string   `json:"scopes"`
+	Groups   []string   `json:"groups"`
 	Roles    []roleBody `json:"roles"`
 }
 
 func resourceJSON(r store.Resource) map[string]any {
 	roles := make([]roleBody, 0, len(r.Roles))
 	for _, role := range r.Roles {
-		roles = append(roles, roleBody{Name: role.Name, Scopes: orEmpty(role.Scopes)})
+		roles = append(roles, roleBody{Name: role.Name, Scopes: orEmpty(role.Scopes), Groups: orEmpty(role.Groups)})
 	}
 	return map[string]any{
 		"id": r.ID, "name": r.Name, "audience": r.Audience, "builtin": r.Builtin,
-		"scopes": orEmpty(r.Scopes), "roles": roles, "created_at": ts(r.CreatedAt),
+		"scopes": orEmpty(r.Scopes), "groups": orEmpty(r.Groups), "roles": roles, "created_at": ts(r.CreatedAt),
 	}
 }
 
@@ -155,9 +157,9 @@ func (a *api) putResource(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b) {
 		return
 	}
-	p := service.CreateResourceParams{ID: r.PathValue("id"), Name: b.Name, Audience: b.Audience, Scopes: b.Scopes}
+	p := service.CreateResourceParams{ID: r.PathValue("id"), Name: b.Name, Audience: b.Audience, Scopes: b.Scopes, Groups: b.Groups}
 	for _, role := range b.Roles {
-		p.Roles = append(p.Roles, service.RoleParams{Name: role.Name, Scopes: role.Scopes})
+		p.Roles = append(p.Roles, service.RoleParams{Name: role.Name, Scopes: role.Scopes, Groups: role.Groups})
 	}
 	x, created, err := a.svc.PutResource(r.Context(), p)
 	if err != nil {
@@ -266,6 +268,19 @@ func (a *api) listRoles(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]string{"resource": x.ResourceID, "role": x.Role})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"roles": out})
+}
+
+func (a *api) listGroups(w http.ResponseWriter, r *http.Request) {
+	gs, err := a.svc.UserGroups(r.Context(), r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := make([]map[string]string, 0, len(gs))
+	for _, x := range gs {
+		out = append(out, map[string]string{"resource": x.ResourceID, "group": x.Group})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": out})
 }
 
 func (a *api) assignRole(w http.ResponseWriter, r *http.Request) {

@@ -11,10 +11,11 @@ import (
 // ErrProtected is returned when deleting a built-in resource.
 var ErrProtected = errors.New("store: built-in resource")
 
-// Role is a named set of scopes on a resource.
+// Role is a named set of scopes and groups on a resource.
 type Role struct {
 	Name   string
 	Scopes []string
+	Groups []string
 }
 
 // Resource is an API that tokens are issued for. Audience becomes the `aud` claim.
@@ -24,6 +25,7 @@ type Resource struct {
 	Audience  string
 	Builtin   bool
 	Scopes    []string
+	Groups    []string // labels released as the `groups` claim; unique per resource
 	Roles     []Role
 	CreatedAt time.Time
 }
@@ -44,8 +46,9 @@ func (s *Store) SetResourceAudience(ctx context.Context, id, audience string) er
 	return nil
 }
 
-// CreateResource inserts a resource with its scopes and roles atomically.
-// Every scope a role lists must be one of r.Scopes (else ErrNotFound).
+// CreateResource inserts a resource with its scopes, groups and roles atomically.
+// Every scope a role lists must be one of r.Scopes and every group one of
+// r.Groups (else ErrNotFound).
 // Returns ErrConflict if the ID or audience is taken, or a scope name is
 // already defined by another resource (scope names are unique across resources).
 func (s *Store) CreateResource(ctx context.Context, r Resource) (Resource, error) {
@@ -77,25 +80,49 @@ func (s *Store) CreateResource(ctx context.Context, r Resource) (Resource, error
 			return Resource{}, err
 		}
 	}
-	for _, role := range r.Roles {
+	for _, g := range r.Groups {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO resource_roles (resource_id, name) VALUES (?, ?)`, r.ID, role.Name); err != nil {
+			`INSERT OR IGNORE INTO resource_groups (resource_id, name) VALUES (?, ?)`, r.ID, g); err != nil {
 			return Resource{}, err
 		}
-		for _, sc := range role.Scopes {
-			if !slices.Contains(r.Scopes, sc) {
-				return Resource{}, ErrNotFound
-			}
-			if _, err := tx.ExecContext(ctx,
-				`INSERT OR IGNORE INTO role_scopes (resource_id, role, scope) VALUES (?, ?, ?)`, r.ID, role.Name, sc); err != nil {
-				return Resource{}, err
-			}
-		}
+	}
+	if err := insertRoles(ctx, tx, r); err != nil {
+		return Resource{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Resource{}, err
 	}
 	return s.ResourceByID(ctx, r.ID)
+}
+
+// insertRoles writes r's roles with their scopes and groups. Scopes and groups
+// must already be declared in r (else ErrNotFound); existing rows are kept.
+func insertRoles(ctx context.Context, tx *sql.Tx, r Resource) error {
+	for _, role := range r.Roles {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO resource_roles (resource_id, name) VALUES (?, ?)`, r.ID, role.Name); err != nil {
+			return err
+		}
+		for _, sc := range role.Scopes {
+			if !slices.Contains(r.Scopes, sc) {
+				return ErrNotFound
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR IGNORE INTO role_scopes (resource_id, role, scope) VALUES (?, ?, ?)`, r.ID, role.Name, sc); err != nil {
+				return err
+			}
+		}
+		for _, g := range role.Groups {
+			if !slices.Contains(r.Groups, g) {
+				return ErrNotFound
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT OR IGNORE INTO role_groups (resource_id, role, grp) VALUES (?, ?, ?)`, r.ID, role.Name, g); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ResourceByID returns the resource with its scopes and roles, or ErrNotFound.
@@ -126,6 +153,10 @@ func (s *Store) loadResource(ctx context.Context, where string, arg string) (Res
 		`SELECT name FROM resource_scopes WHERE resource_id = ? ORDER BY name`, r.ID); err != nil {
 		return Resource{}, err
 	}
+	if r.Groups, err = s.queryStrings(ctx,
+		`SELECT name FROM resource_groups WHERE resource_id = ? ORDER BY name`, r.ID); err != nil {
+		return Resource{}, err
+	}
 	names, err := s.queryStrings(ctx,
 		`SELECT name FROM resource_roles WHERE resource_id = ? ORDER BY name`, r.ID)
 	if err != nil {
@@ -137,7 +168,12 @@ func (s *Store) loadResource(ctx context.Context, where string, arg string) (Res
 		if err != nil {
 			return Resource{}, err
 		}
-		r.Roles = append(r.Roles, Role{Name: n, Scopes: scopes})
+		groups, err := s.queryStrings(ctx,
+			`SELECT grp FROM role_groups WHERE resource_id = ? AND role = ? ORDER BY grp`, r.ID, n)
+		if err != nil {
+			return Resource{}, err
+		}
+		r.Roles = append(r.Roles, Role{Name: n, Scopes: scopes, Groups: groups})
 	}
 	return r, nil
 }
@@ -225,6 +261,15 @@ func (s *Store) UserScopes(ctx context.Context, userID, resourceID string) ([]st
 		  ORDER BY rs.scope`, userID, resourceID)
 }
 
+// UserGroups returns the union of groups the user's roles grant on a resource, sorted.
+func (s *Store) UserGroups(ctx context.Context, userID, resourceID string) ([]string, error) {
+	return s.queryStrings(ctx,
+		`SELECT DISTINCT rg.grp FROM user_roles ur
+		   JOIN role_groups rg ON rg.resource_id = ur.resource_id AND rg.role = ur.role
+		  WHERE ur.user_id = ? AND ur.resource_id = ?
+		  ORDER BY rg.grp`, userID, resourceID)
+}
+
 // queryStrings runs a single-column query and returns the values. It closes
 // the rows before returning, which the single-connection pool requires.
 func (s *Store) queryStrings(ctx context.Context, query string, args ...any) ([]string, error) {
@@ -295,8 +340,37 @@ func (s *Store) UserAssignments(ctx context.Context, userID string) ([]Assignmen
 	return out, rows.Err()
 }
 
+// GroupAssignment is a group a user holds on a resource through a role.
+type GroupAssignment struct {
+	ResourceID string
+	Group      string
+}
+
+// UserGroupAssignments returns every group the user holds through their roles,
+// ordered by resource and group.
+func (s *Store) UserGroupAssignments(ctx context.Context, userID string) ([]GroupAssignment, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT DISTINCT rg.resource_id, rg.grp FROM user_roles ur
+		   JOIN role_groups rg ON rg.resource_id = ur.resource_id AND rg.role = ur.role
+		  WHERE ur.user_id = ?
+		  ORDER BY rg.resource_id, rg.grp`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []GroupAssignment
+	for rows.Next() {
+		var g GroupAssignment
+		if err := rows.Scan(&g.ResourceID, &g.Group); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 // ReplaceResource makes an existing resource equal to r (name, audience,
-// scopes, roles and their scopes) in one transaction. Roles that remain keep
+// scopes, groups, roles and their scopes and groups) in one transaction. Roles that remain keep
 // their user assignments; roles that disappear lose theirs. Returns
 // ErrNotFound if it does not exist, ErrProtected if it is built in and
 // ErrConflict if the audience or a new scope name is taken.
@@ -335,6 +409,20 @@ func (s *Store) ReplaceResource(ctx context.Context, r Resource) (Resource, erro
 	if _, err := tx.ExecContext(ctx, `DELETE FROM role_scopes WHERE resource_id = ?`, r.ID); err != nil {
 		return Resource{}, err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM role_groups WHERE resource_id = ?`, r.ID); err != nil {
+		return Resource{}, err
+	}
+	oldGroups, err := txStrings(ctx, tx, `SELECT name FROM resource_groups WHERE resource_id = ?`, r.ID)
+	if err != nil {
+		return Resource{}, err
+	}
+	for _, g := range oldGroups {
+		if !slices.Contains(r.Groups, g) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM resource_groups WHERE resource_id = ? AND name = ?`, r.ID, g); err != nil {
+				return Resource{}, err
+			}
+		}
+	}
 	for _, sc := range oldScopes {
 		if !slices.Contains(r.Scopes, sc) {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM resource_scopes WHERE resource_id = ? AND name = ?`, r.ID, sc); err != nil {
@@ -360,18 +448,13 @@ func (s *Store) ReplaceResource(ctx context.Context, r Resource) (Resource, erro
 			return Resource{}, err
 		}
 	}
-	for _, role := range r.Roles {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO resource_roles (resource_id, name) VALUES (?, ?)`, r.ID, role.Name); err != nil {
+	for _, g := range r.Groups {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO resource_groups (resource_id, name) VALUES (?, ?)`, r.ID, g); err != nil {
 			return Resource{}, err
 		}
-		for _, sc := range role.Scopes {
-			if !slices.Contains(r.Scopes, sc) {
-				return Resource{}, ErrNotFound
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO role_scopes (resource_id, role, scope) VALUES (?, ?, ?)`, r.ID, role.Name, sc); err != nil {
-				return Resource{}, err
-			}
-		}
+	}
+	if err := insertRoles(ctx, tx, r); err != nil {
+		return Resource{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Resource{}, err

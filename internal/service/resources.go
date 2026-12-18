@@ -27,10 +27,11 @@ func (s *Service) AdminAudience() string { return s.issuer + adminAudiencePath }
 
 var resourceScopeRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$`)
 
-// RoleParams is a role of a resource and the scopes it grants.
+// RoleParams is a role of a resource and the scopes and groups it grants.
 type RoleParams struct {
 	Name   string
 	Scopes []string
+	Groups []string
 }
 
 // CreateResourceParams are the inputs of CreateResource.
@@ -39,6 +40,7 @@ type CreateResourceParams struct {
 	Name     string // defaults to ID
 	Audience string // the `aud` of tokens issued for it; an absolute URI
 	Scopes   []string
+	Groups   []string // labels released as the `groups` claim, unique per resource
 	Roles    []RoleParams
 }
 
@@ -177,9 +179,25 @@ func validateResourceScopes(in []string) ([]string, error) {
 	return out, nil
 }
 
-// validateRoles checks role names and that every scope a role grants is one
-// the resource declares.
-func validateRoles(in []RoleParams, declared []string) ([]store.Role, error) {
+// validateGroups checks group names (same rules as role names), drops
+// duplicates and sorts.
+func validateGroups(in []string) ([]string, error) {
+	var out []string
+	for _, g := range in {
+		if err := validateIdentifier("group name", g); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, g) {
+			out = append(out, g)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// validateRoles checks role names and that every scope and group a role
+// grants is one the resource declares.
+func validateRoles(in []RoleParams, declared, declaredGroups []string) ([]store.Role, error) {
 	seen := map[string]bool{}
 	var out []store.Role
 	for _, r := range in {
@@ -200,7 +218,17 @@ func validateRoles(in []RoleParams, declared []string) ([]store.Role, error) {
 			}
 		}
 		sort.Strings(scopes)
-		out = append(out, store.Role{Name: r.Name, Scopes: scopes})
+		var groups []string
+		for _, g := range r.Groups {
+			if !slices.Contains(declaredGroups, g) {
+				return nil, invalid("role %q grants group %q, which the resource does not define", r.Name, g)
+			}
+			if !slices.Contains(groups, g) {
+				groups = append(groups, g)
+			}
+		}
+		sort.Strings(groups)
+		out = append(out, store.Role{Name: r.Name, Scopes: scopes, Groups: groups})
 	}
 	return out, nil
 }
@@ -241,9 +269,13 @@ func (s *Service) validateResource(p CreateResourceParams) (store.Resource, erro
 	if err != nil {
 		return store.Resource{}, err
 	}
-	roles, err := validateRoles(p.Roles, scopes)
+	groups, err := validateGroups(p.Groups)
 	if err != nil {
 		return store.Resource{}, err
 	}
-	return store.Resource{ID: p.ID, Name: p.Name, Audience: p.Audience, Scopes: scopes, Roles: roles}, nil
+	roles, err := validateRoles(p.Roles, scopes, groups)
+	if err != nil {
+		return store.Resource{}, err
+	}
+	return store.Resource{ID: p.ID, Name: p.Name, Audience: p.Audience, Scopes: scopes, Groups: groups, Roles: roles}, nil
 }

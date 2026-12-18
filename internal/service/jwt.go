@@ -64,8 +64,13 @@ func (s *Service) mintAccessToken(ctx context.Context, userID, clientID, scope s
 }
 
 // mintIDToken signs an ID token for clientID. nonce is empty when there was none
-// (refresh responses).
-func (s *Service) mintIDToken(ctx context.Context, userID, clientID string, authTime time.Time, nonce string) (string, error) {
+// (refresh responses). scope is the granted scope string; it decides whether the
+// groups claim is released.
+func (s *Service) mintIDToken(ctx context.Context, userID, clientID string, authTime time.Time, nonce, scope string) (string, error) {
+	groups, err := s.userGroups(ctx, userID, strings.Fields(scope))
+	if err != nil {
+		return "", err
+	}
 	now := time.Now().UTC()
 	claims := jwt.MapClaims{
 		"iss":       s.issuer,
@@ -77,6 +82,9 @@ func (s *Service) mintIDToken(ctx context.Context, userID, clientID string, auth
 	}
 	if nonce != "" {
 		claims["nonce"] = nonce
+	}
+	if len(groups) > 0 {
+		claims["groups"] = groups
 	}
 	return s.sign(ctx, "JWT", claims)
 }
@@ -149,6 +157,7 @@ type UserInfo struct {
 	User     store.User
 	ClientID string
 	Scopes   []string
+	Groups   []string // for the groups claim; empty unless the scopes release it
 }
 
 // UserInfo resolves an access token to its user. Machine tokens, tokens without
@@ -168,5 +177,9 @@ func (s *Service) UserInfo(ctx context.Context, raw string) (UserInfo, error) {
 	if err != nil {
 		return UserInfo{}, fmt.Errorf("userinfo: %w", err)
 	}
-	return UserInfo{User: u, ClientID: c.ClientID, Scopes: c.Scopes}, nil
+	groups, err := s.userGroups(ctx, u.ID, c.Scopes)
+	if err != nil {
+		return UserInfo{}, fmt.Errorf("userinfo groups: %w", err)
+	}
+	return UserInfo{User: u, ClientID: c.ClientID, Scopes: c.Scopes, Groups: groups}, nil
 }

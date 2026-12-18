@@ -164,3 +164,89 @@ func TestScopeNamesAreUniqueAcrossResources(t *testing.T) {
 		t.Fatalf("owners = %v, %v", owners, err)
 	}
 }
+
+func TestResourceGroups(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+
+	billing := newAPI()
+	billing.Groups = []string{"admin", "user"}
+	billing.Roles = []Role{
+		{Name: "viewer", Scopes: []string{"invoices:read"}, Groups: []string{"user"}},
+		{Name: "boss", Scopes: []string{"invoices:read"}, Groups: []string{"admin", "user"}},
+	}
+	if _, err := s.CreateResource(ctx, billing); err != nil {
+		t.Fatal(err)
+	}
+	// The same group name on another resource is fine (unlike scope names).
+	crm := Resource{ID: "crm", Name: "crm", Audience: "https://crm.example.com", Scopes: []string{"crm:read"},
+		Groups: []string{"admin"}, Roles: []Role{{Name: "boss", Scopes: []string{"crm:read"}, Groups: []string{"admin"}}}}
+	if _, err := s.CreateResource(ctx, crm); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.ResourceByID(ctx, "billing")
+	if err != nil || !slices.Equal(got.Groups, []string{"admin", "user"}) {
+		t.Fatalf("groups = %v, %v", got.Groups, err)
+	}
+	if got.Roles[0].Name != "boss" || !slices.Equal(got.Roles[0].Groups, []string{"admin", "user"}) ||
+		!slices.Equal(got.Roles[1].Groups, []string{"user"}) {
+		t.Fatalf("role groups = %+v", got.Roles)
+	}
+
+	// A role cannot grant a group its resource does not define, and the failed
+	// create leaves nothing behind.
+	bad := Resource{ID: "x", Name: "x", Audience: "x", Groups: []string{"a"},
+		Roles: []Role{{Name: "r", Groups: []string{"undeclared"}}}}
+	if _, err := s.CreateResource(ctx, bad); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("undeclared group: %v", err)
+	}
+	if _, err := s.ResourceByID(ctx, "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("failed create must roll back")
+	}
+
+	u, err := s.CreateUser(ctx, "alice", "alice@example.com", "hash", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g, err := s.UserGroups(ctx, u.ID, "billing"); err != nil || len(g) != 0 {
+		t.Fatalf("no roles yet: %v %v", g, err)
+	}
+	for _, role := range []string{"viewer", "boss"} {
+		if err := s.AssignRole(ctx, u.ID, "billing", role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AssignRole(ctx, u.ID, "crm", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.UserGroups(ctx, u.ID, "billing"); !slices.Equal(g, []string{"admin", "user"}) {
+		t.Fatalf("billing groups = %v", g)
+	}
+	all, err := s.UserGroupAssignments(ctx, u.ID)
+	want := []GroupAssignment{{"billing", "admin"}, {"billing", "user"}, {"crm", "admin"}}
+	if err != nil || !slices.Equal(all, want) {
+		t.Fatalf("assignments = %v, %v", all, err)
+	}
+
+	// Replacing drops the group "admin" from billing, and with it from roles.
+	billing.Groups = []string{"user"}
+	billing.Roles = []Role{{Name: "viewer", Scopes: []string{"invoices:read"}, Groups: []string{"user"}}}
+	if _, err := s.ReplaceResource(ctx, billing); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.UserGroups(ctx, u.ID, "billing"); !slices.Equal(g, []string{"user"}) {
+		t.Fatalf("after replace = %v", g)
+	}
+	if g, _ := s.UserGroups(ctx, u.ID, "crm"); !slices.Equal(g, []string{"admin"}) {
+		t.Fatalf("crm must be untouched, got %v", g)
+	}
+
+	// Deleting the resource cascades.
+	if err := s.DeleteResource(ctx, "billing"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.UserGroups(ctx, u.ID, "billing"); len(g) != 0 {
+		t.Fatalf("groups survived delete: %v", g)
+	}
+}

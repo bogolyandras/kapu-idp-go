@@ -120,7 +120,7 @@ func (s *Service) ExchangeCode(ctx context.Context, c store.Client, code, redire
 	if resp.AccessToken, err = s.mintAccessToken(ctx, ac.UserID, c.ID, ac.Scope); err != nil {
 		return TokenResponse{}, err
 	}
-	if resp.IDToken, err = s.mintIDToken(ctx, ac.UserID, c.ID, ac.AuthTime, ac.Nonce); err != nil {
+	if resp.IDToken, err = s.mintIDToken(ctx, ac.UserID, c.ID, ac.AuthTime, ac.Nonce, ac.Scope); err != nil {
 		return TokenResponse{}, err
 	}
 	if c.HasGrant(GrantRefreshToken) && slices.Contains(strings.Fields(ac.Scope), "offline_access") {
@@ -196,7 +196,7 @@ func (s *Service) Refresh(ctx context.Context, c store.Client, token, scope stri
 		return TokenResponse{}, err
 	}
 	if slices.Contains(out, "openid") {
-		if resp.IDToken, err = s.mintIDToken(ctx, rt.UserID, c.ID, rt.AuthTime, ""); err != nil {
+		if resp.IDToken, err = s.mintIDToken(ctx, rt.UserID, c.ID, rt.AuthTime, "", resp.Scope); err != nil {
 			return TokenResponse{}, err
 		}
 	}

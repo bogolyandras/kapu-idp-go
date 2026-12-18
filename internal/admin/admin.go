@@ -55,6 +55,7 @@ func NewHandler(svc *service.Service) http.Handler {
 	mux.HandleFunc("DELETE "+Prefix+"/users/{id}", a.route(usr, a.deleteUser))
 	mux.HandleFunc("PUT "+Prefix+"/users/{id}/password", a.route(usr, a.resetPassword))
 	mux.HandleFunc("GET "+Prefix+"/users/{id}/roles", a.route(usr, a.listRoles))
+	mux.HandleFunc("GET "+Prefix+"/users/{id}/groups", a.route(usr, a.listGroups))
 	mux.HandleFunc("PUT "+Prefix+"/users/{id}/roles/{resource}/{role}", a.route(usr, a.assignRole))
 	mux.HandleFunc("DELETE "+Prefix+"/users/{id}/roles/{resource}/{role}", a.route(usr, a.unassignRole))
 

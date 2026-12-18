@@ -88,6 +88,7 @@ All planned phases are built. Profile: authorization code + PKCE (S256 only); `c
 
 - Tables for resources, their scopes and roles, and user assignments (migrations 005/006); the built-in `admin` resource is seeded at startup.
 - **Scope names are globally unique** (unique index), so the scopes in a token determine its single resource. There is no RFC 8707 `resource` parameter and no `roles` claim.
+- **Groups belong to a resource**, like scopes (migration 009: `resource_groups`, `role_groups`). A role lists the scopes and groups it grants; names are unique per resource only. The `groups` claim (ID token and `/userinfo`) is released only with the `openid` and `groups` scopes plus a scope of one non-admin resource, and holds the groups of the user's roles on that resource (`service.userGroups`). It is computed at issue time and never in `client_credentials` tokens. `GET /users/{id}/groups` (`admin:users`) shows a user's effective groups. `PUT /resources/{id}` replaces groups together with roles, so a body without `groups` clears them.
 - `aud` is derived in `service/scopes.go`: the resource audience, plus the issuer when `openid` is present; admin scopes use `<issuer>/admin/api`. `/userinfo` verifies with the issuer as audience; resource servers use `VerifyAccessTokenFor`.
 - Users only get resource scopes their roles grant. `admin:config` is never issued to users.
 

@@ -29,7 +29,7 @@ func publicCORS(w http.ResponseWriter) { w.Header().Set("Access-Control-Allow-Or
 // discovery serves the OpenID Provider Metadata (OpenID Connect Discovery 1.0).
 func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	iss := s.svc.Issuer()
-	scopes := []string{"openid", "profile", "email", "offline_access"}
+	scopes := []string{"openid", "profile", "email", "groups", "offline_access"}
 	resScopes, err := s.svc.ResourceScopes(r.Context())
 	if err != nil {
 		s.serverError(w, r, "discovery scopes", err)
@@ -53,7 +53,7 @@ func (s *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"scopes_supported":                      scopes,
-		"claims_supported":                      []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "preferred_username", "email"},
+		"claims_supported":                      []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "preferred_username", "email", "groups"},
 	})
 }
 
@@ -108,6 +108,9 @@ func (s *Server) userinfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if slices.Contains(info.Scopes, "email") {
 		claims["email"] = info.User.Email
+	}
+	if len(info.Groups) > 0 {
+		claims["groups"] = info.Groups
 	}
 	writeJSON(w, "no-store", claims)
 }

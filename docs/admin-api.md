@@ -25,13 +25,14 @@ Access tokens last 10 minutes. On each request the client (and, for `admin:users
 | `DELETE /clients/{id}` | config | `204` |
 | `POST /clients/{id}/secret` | config | New secret (shown once); the old one stops working. Confidential clients only |
 | `GET /resources`, `GET /resources/{id}` | config or users | |
-| `PUT /resources/{id}` | config | Create or replace. Body: `name`, `audience`, `scopes`, `roles: [{name, scopes}]`. Dropping a role removes it from its users; a scope that a client may still request cannot be removed. The built-in `admin` resource is read-only (`403`) |
+| `PUT /resources/{id}` | config | Create or replace. Body: `name`, `audience`, `scopes`, `groups` (optional names, unique per resource), `roles: [{name, scopes, groups}]`. A role may only grant groups the resource lists, and `groups` cannot be a resource scope. The body replaces everything, so leaving `groups` out clears them. Dropping a role removes it from its users; a scope that a client may still request cannot be removed. The built-in `admin` resource is read-only (`403`) |
 | `DELETE /resources/{id}` | config | Refused while a client lists one of its scopes |
 | `GET /users`, `GET /users/{id}` | users | Never includes password hashes |
 | `POST /users` | users | Body: `username`, `email`, `password`. Always a regular user: there is no `is_admin` field and a request that sets it is `400`. Admins are created with the CLI |
 | `DELETE /users/{id}` | users | Not for admins (`403`) |
 | `PUT /users/{id}/password` | users | Body: `password`. Ends the user's sessions, pending auth codes and refresh tokens |
 | `GET /users/{id}/roles` | users | |
+| `GET /users/{id}/groups` | users | The user's effective groups through their roles, read-only |
 | `PUT /users/{id}/roles/{resource}/{role}` | users | Idempotent, `204` |
 | `DELETE /users/{id}/roles/{resource}/{role}` | users | `204`, or `404` if not assigned |
 
@@ -56,8 +57,8 @@ Request bodies must be `application/json` (else `415`), at most 1 MiB, with no u
 
 ```json
 {"id": "billing", "name": "billing", "audience": "https://billing.example.com", "builtin": false,
- "scopes": ["billing:read", "billing:write"],
- "roles": [{"name": "viewer", "scopes": ["billing:read"]}],
+ "scopes": ["billing:read", "billing:write"], "groups": ["admin", "user"],
+ "roles": [{"name": "viewer", "scopes": ["billing:read"], "groups": ["user"]}],
  "created_at": "2026-12-17T10:00:00Z"}
 ```
 
@@ -70,6 +71,8 @@ As for clients, `name` defaults to the ID when a PUT leaves it out.
 ```
 
 **Role assignments** (`GET /users/{id}/roles`): `{"roles": [{"resource": "billing", "role": "viewer"}]}`.
+
+**Groups** (`GET /users/{id}/groups`): `{"groups": [{"resource": "billing", "group": "admin"}]}`, sorted by resource and group.
 
 `DELETE`, `PUT /users/{id}/password` and the role `PUT`/`DELETE` answer `204` with no body.
 

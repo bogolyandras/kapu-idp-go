@@ -70,6 +70,26 @@ func (s *Service) userHolds(ctx context.Context, owners map[string]store.ScopeOw
 	return slices.Contains(granted, sc), nil
 }
 
+// userGroups returns the groups to release as the `groups` claim: those of the
+// user's roles on the one resource the scopes belong to. It needs the openid and
+// groups scopes and a scope of a resource (the built-in admin resource has no
+// groups); otherwise it returns nil, and so does a user with no groups.
+func (s *Service) userGroups(ctx context.Context, userID string, scopes []string) ([]string, error) {
+	if userID == "" || !slices.Contains(scopes, "openid") || !slices.Contains(scopes, scopeGroups) {
+		return nil, nil
+	}
+	owners, err := s.st.ScopeOwners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, sc := range scopes {
+		if o, ok := owners[sc]; ok && o.ResourceID != AdminResourceID {
+			return s.st.UserGroups(ctx, userID, o.ResourceID)
+		}
+	}
+	return nil, nil
+}
+
 // userMayHold reports whether the user still holds every scope in scopes. Used
 // on refresh, where a lost role or admin flag must end the grant.
 func (s *Service) userMayHold(ctx context.Context, u store.User, scopes []string) (bool, error) {

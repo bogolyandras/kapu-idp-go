@@ -238,6 +238,14 @@ func (s *Service) UserAssignments(ctx context.Context, userID string) ([]store.A
 	return s.st.UserAssignments(ctx, userID)
 }
 
+// UserGroups returns the groups a user holds through their roles, across resources.
+func (s *Service) UserGroups(ctx context.Context, userID string) ([]store.GroupAssignment, error) {
+	if _, err := s.GetUser(ctx, userID); err != nil {
+		return nil, err
+	}
+	return s.st.UserGroupAssignments(ctx, userID)
+}
+
 // AdminPrincipal is the caller of an admin API request, from a verified token.
 type AdminPrincipal struct {
 	ClientID string

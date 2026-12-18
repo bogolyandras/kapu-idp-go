@@ -105,10 +105,12 @@ func validateRedirectURI(raw string) error {
 const (
 	scopeAdminConfig = "admin:config"
 	scopeAdminUsers  = "admin:users"
+	// scopeGroups is the standard scope that releases the `groups` claim.
+	scopeGroups = "groups"
 )
 
 var knownScopes = map[string]bool{
-	"openid": true, "profile": true, "email": true, "offline_access": true,
+	"openid": true, "profile": true, "email": true, "offline_access": true, scopeGroups: true,
 	scopeAdminConfig: true, scopeAdminUsers: true,
 }
 
@@ -120,7 +122,7 @@ func validateScopes(in []string, confidential bool, isResourceScope func(string)
 	var out []string
 	for _, s := range in {
 		if !knownScopes[s] && !isResourceScope(s) {
-			return nil, invalid("unknown scope %q (allowed: openid, profile, email, offline_access, admin:config, admin:users, or a scope defined by a resource)", s)
+			return nil, invalid("unknown scope %q (allowed: openid, profile, email, groups, offline_access, admin:config, admin:users, or a scope defined by a resource)", s)
 		}
 		if !seen[s] {
 			seen[s] = true

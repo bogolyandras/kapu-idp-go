@@ -376,3 +376,47 @@ func TestCORS(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceGroupsAPI(t *testing.T) {
+	e := newEnv(t)
+	body := `{"audience":"https://git-a.example.com","scopes":["forgejo-a:login"],"groups":["user","admin","admin"],
+		"roles":[{"name":"boss","scopes":["forgejo-a:login"],"groups":["admin","user"]},
+		         {"name":"member","scopes":["forgejo-a:login"],"groups":["user"]}]}`
+	r := e.want(e.do(e.config, "PUT", "/resources/forgejo-a", body), 201).json()
+	if g := r["groups"].([]any); len(g) != 2 || g[0] != "admin" || g[1] != "user" {
+		t.Fatalf("groups = %v", r["groups"]) // sorted, de-duplicated
+	}
+	if g := r["roles"].([]any)[0].(map[string]any)["groups"].([]any); len(g) != 2 {
+		t.Fatalf("role groups = %v", g)
+	}
+	e.want(e.do(e.config, "PUT", "/resources/forgejo-a", body), 200)
+
+	// The same group name on another resource is allowed.
+	e.want(e.do(e.config, "PUT", "/resources/forgejo-b", `{"audience":"https://git-b.example.com","scopes":["forgejo-b:login"],"groups":["admin"],
+		"roles":[{"name":"boss","scopes":["forgejo-b:login"],"groups":["admin"]}]}`), 201)
+
+	// A role may only grant groups the resource defines; the name rules apply;
+	// "groups" is the standard scope, not a resource scope.
+	e.want(e.do(e.config, "PUT", "/resources/bad", `{"audience":"https://bad.example.com","scopes":[],"groups":["a"],"roles":[{"name":"r","groups":["b"]}]}`), 400)
+	e.want(e.do(e.config, "PUT", "/resources/bad", `{"audience":"https://bad.example.com","scopes":[],"groups":["no spaces"]}`), 400)
+	e.want(e.do(e.config, "PUT", "/resources/bad", `{"audience":"https://bad.example.com","scopes":["groups"]}`), 400)
+
+	// A body without groups means no groups (replace semantics).
+	ctx := context.Background()
+	u, _ := e.svc.CreateUser(ctx, service.CreateUserParams{Username: "bob", Email: "bob@example.com", Password: testPassword})
+	e.want(e.do(e.users, "PUT", "/users/"+u.ID+"/roles/forgejo-a/boss", ""), 204)
+	e.want(e.do(e.users, "PUT", "/users/"+u.ID+"/roles/forgejo-b/boss", ""), 204)
+	gs := e.want(e.do(e.users, "GET", "/users/"+u.ID+"/groups", ""), 200).json()["groups"].([]any)
+	if len(gs) != 3 || gs[0].(map[string]any)["resource"] != "forgejo-a" || gs[0].(map[string]any)["group"] != "admin" ||
+		gs[2].(map[string]any)["resource"] != "forgejo-b" {
+		t.Fatalf("user groups = %v", gs)
+	}
+	e.want(e.do(e.config, "GET", "/users/"+u.ID+"/groups", ""), 403) // admin:users only
+	e.want(e.do(e.users, "GET", "/users/nobody/groups", ""), 404)
+
+	e.want(e.do(e.config, "PUT", "/resources/forgejo-a", `{"audience":"https://git-a.example.com","scopes":["forgejo-a:login"],"roles":[{"name":"boss","scopes":["forgejo-a:login"]}]}`), 200)
+	gs = e.want(e.do(e.users, "GET", "/users/"+u.ID+"/groups", ""), 200).json()["groups"].([]any)
+	if len(gs) != 1 || gs[0].(map[string]any)["resource"] != "forgejo-b" {
+		t.Fatalf("groups after replace without groups = %v", gs)
+	}
+}

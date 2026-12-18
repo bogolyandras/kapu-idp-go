@@ -34,7 +34,7 @@ You get back the client ID you chose and, for confidential clients, a secret. **
 
 Rules (**stable**):
 - Redirect URIs are compared by **exact string match**. No wildcards, no fragments, no credentials in the URL. Must be `https`, except `http` for `localhost`, `127.0.0.1` and `::1`.
-- Scopes a client may request: `openid` (required for the browser flow), `profile`, `email`, `offline_access`, `admin:config`, `admin:users`.
+- Scopes a client may request: `openid` (required for the browser flow), `profile`, `email`, `groups`, `offline_access`, `admin:config`, `admin:users`.
 - `admin:config` only for confidential clients. `admin:users` only reaches users who are admins.
 - Grants are derived from the scopes: `offline_access` adds `refresh_token`; a client whose scopes are only `admin:config` and resource scopes gets `client_credentials`. An operator can override with `--grants`.
 
@@ -180,10 +180,25 @@ No refresh token and no ID token: request a new access token when it expires (10
 |---|---|---|
 | `openid` | browser flow | Required to start the browser flow. |
 | `profile`, `email` | browser flow | Accepted and recorded. They have **no effect yet** (no ID token or `/userinfo`). |
+| `groups` | browser flow | Releases the `groups` claim (ID token and `/userinfo`): the groups of the user's roles on the resource whose scope is also requested. See [Groups](#groups-for-apps-such-as-forgejo). |
 | `offline_access` | browser flow | Allows a refresh token. |
 | `admin:config` | confidential machine clients | Reserved for the admin API (manage clients and resources). Only the CLI can give it to a client; the admin API cannot. |
 | resource scopes (e.g. `billing:read`) | users with a role, or confidential machine clients | Defined by a resource. A machine client lists them and gets them from `client_credentials`; the token has no `sub`. |
 | `admin:users` | admin users via the admin app | Reserved for the admin API (manage users). Only issued to users marked admin. |
+
+## Groups (for apps such as Forgejo)
+
+A resource defines **groups** next to its scopes, and each role lists the scopes and groups it grants. A user's groups on a resource are the groups of the roles they hold there. Group names are unique per resource only, so `admin` can exist on several resources, and two instances of the same app (`forgejo-a`, `forgejo-b`) each get their own.
+
+The `groups` claim is in the ID token and in `/userinfo` only when **all** of these hold:
+
+1. the client lists, and the request asks for, `openid` and `groups`;
+2. the request also asks for one scope of the resource (that is how the server knows whose groups to release, a token being for one resource);
+3. the user holds a role with groups on that resource.
+
+Otherwise the claim is absent (never an empty list). `client_credentials` tokens never have it. It is computed when the token is issued, so a role removed from a user takes effect at the next refresh or `/userinfo` call.
+
+Example, a Forgejo instance whose resource `forgejo-a` has the scope `forgejo-a:login` and the groups `admin` and `user`: register the client with scopes `openid profile email groups forgejo-a:login`, add the same scopes to the OAuth2 login source in Forgejo, set the claim name to `groups`, and the admin group to `admin`.
 
 ## What is not built yet
 

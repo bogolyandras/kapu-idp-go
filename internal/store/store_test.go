@@ -26,7 +26,7 @@ func TestMigrateCreatesTablesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"users", "clients", "client_redirect_uris", "sessions", "auth_codes", "refresh_tokens", "signing_keys"} {
+	for _, table := range []string{"users", "clients", "client_redirect_uris", "sessions", "auth_codes", "refresh_tokens", "signing_keys", "resource_groups", "role_groups"} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing (n=%d err=%v)", table, n, err)
@@ -41,7 +41,7 @@ func TestMigrateCreatesTablesAndIsIdempotent(t *testing.T) {
 	}
 	defer s.Close()
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 8 {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 9 {
 		t.Fatalf("schema_migrations rows = %d, err = %v", n, err)
 	}
 }
