@@ -28,11 +28,18 @@ type clientBody struct {
 	RedirectURIs []string `json:"redirect_uris"`
 
 	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris"`
+	// SigningAlg is ES256 or RS256; omitted or null uses the server default.
+	SigningAlg string `json:"signing_alg"`
 }
 
 func clientJSON(c store.Client) map[string]any {
+	var alg any // null: the server default
+	if c.SigningAlg != "" {
+		alg = c.SigningAlg
+	}
 	return map[string]any{
-		"id": c.ID, "name": c.Name, "confidential": !c.Public(),
+		"signing_alg": alg,
+		"id":          c.ID, "name": c.Name, "confidential": !c.Public(),
 		"scopes": orEmpty(c.Scopes), "grant_types": orEmpty(c.GrantTypes),
 		"redirect_uris": orEmpty(c.RedirectURIs), "post_logout_redirect_uris": orEmpty(c.PostLogoutRedirectURIs),
 		"created_at": ts(c.CreatedAt),
@@ -71,6 +78,7 @@ func (a *api) putClient(w http.ResponseWriter, r *http.Request) {
 	c, secret, created, err := a.svc.PutClient(r.Context(), service.CreateClientParams{
 		ID: r.PathValue("id"), Name: b.Name, RedirectURIs: b.RedirectURIs, Scopes: b.Scopes,
 		GrantTypes: b.GrantTypes, Confidential: b.Confidential, PostLogoutRedirectURIs: b.PostLogoutRedirectURIs,
+		SigningAlg: b.SigningAlg,
 	})
 	if err != nil {
 		fail(w, err)

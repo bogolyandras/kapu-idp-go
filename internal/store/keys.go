@@ -36,8 +36,8 @@ func (s *Store) ListSigningKeys(ctx context.Context) ([]SigningKey, error) {
 	return out, rows.Err()
 }
 
-// RotateSigningKey retires every active key and stores k as the new active one,
-// atomically.
+// RotateSigningKey retires the active key of k's algorithm and stores k as the
+// new active one, atomically. Keys of other algorithms are untouched.
 func (s *Store) RotateSigningKey(ctx context.Context, k SigningKey) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -46,7 +46,7 @@ func (s *Store) RotateSigningKey(ctx context.Context, k SigningKey) error {
 	defer tx.Rollback()
 	now := time.Now().UTC().Unix()
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE signing_keys SET active = 0, retired_at = ? WHERE active = 1`, now); err != nil {
+		`UPDATE signing_keys SET active = 0, retired_at = ? WHERE active = 1 AND alg = ?`, now, k.Alg); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -84,13 +84,13 @@ func (s *Store) DeleteExpired(ctx context.Context, before time.Time) (int64, err
 	return total, nil
 }
 
-// InsertSigningKeyIfNoActive stores k only if no active key exists yet, so two
-// processes starting at once (server and CLI) cannot both create the first key.
-// It reports whether k was stored.
+// InsertSigningKeyIfNoActive stores k only if no active key of its algorithm
+// exists yet, so two processes starting at once (server and CLI) cannot both
+// create the first key. It reports whether k was stored.
 func (s *Store) InsertSigningKeyIfNoActive(ctx context.Context, k SigningKey) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO signing_keys (kid, alg, private_key, active, created_at)
-		 SELECT ?, ?, ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM signing_keys WHERE active = 1)`,
+		 SELECT ?1, ?2, ?3, 1, ?4 WHERE NOT EXISTS (SELECT 1 FROM signing_keys WHERE active = 1 AND alg = ?2)`,
 		k.KID, k.Alg, k.PrivateKey, time.Now().UTC().Unix())
 	if err != nil {
 		return false, err

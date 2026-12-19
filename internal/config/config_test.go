@@ -78,3 +78,18 @@ func TestLoadTrustedProxies(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadSigningAlg(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.SigningAlg != "ES256" {
+		t.Fatalf("default = %q, %v", c.SigningAlg, err)
+	}
+	if c, err = Load(env(map[string]string{"KAPU_SIGNING_ALG": "RS256"})); err != nil || c.SigningAlg != "RS256" {
+		t.Fatalf("RS256 = %q, %v", c.SigningAlg, err)
+	}
+	for _, bad := range []string{"HS256", "es256", "none"} {
+		if _, err := Load(env(map[string]string{"KAPU_SIGNING_ALG": bad})); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

@@ -420,3 +420,24 @@ func TestResourceGroupsAPI(t *testing.T) {
 		t.Fatalf("groups after replace without groups = %v", gs)
 	}
 }
+
+func TestClientsPutSigningAlg(t *testing.T) {
+	e := newEnv(t)
+	put := func(alg string, status int) result {
+		body := `{"confidential":false,"scopes":["openid"],"redirect_uris":["https://a.example.com/cb"]` + alg + `}`
+		return e.want(e.do(e.config, "PUT", "/clients/spa", body), status)
+	}
+	if r := put("", 201); r.json()["signing_alg"] != nil {
+		t.Fatalf("default is null, got %v", r.json()["signing_alg"])
+	}
+	if r := put(`,"signing_alg":"RS256"`, 200); r.json()["signing_alg"] != "RS256" {
+		t.Fatalf("signing_alg = %v", r.json()["signing_alg"])
+	}
+	if r := e.want(e.do(e.config, "GET", "/clients/spa", ""), 200); r.json()["signing_alg"] != "RS256" {
+		t.Fatalf("GET signing_alg = %v", r.json()["signing_alg"])
+	}
+	put(`,"signing_alg":"PS256"`, 400)
+	if r := put("", 200); r.json()["signing_alg"] != nil { // omitted: back to the default
+		t.Fatalf("signing_alg = %v", r.json()["signing_alg"])
+	}
+}

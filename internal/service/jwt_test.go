@@ -27,14 +27,14 @@ func TestKeyCreatedOnceAndReused(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := New(st, "http://localhost:8080").activeKey(ctx); err != nil {
+			if _, err := New(st, "http://localhost:8080").activeKey(ctx, AlgES256); err != nil {
 				t.Error(err)
 			}
 		}()
 	}
 	wg.Wait()
 	keys, err := st.ListSigningKeys(ctx)
-	if err != nil || len(keys) != 1 || !keys[0].Active || keys[0].Alg != SigningAlg {
+	if err != nil || len(keys) != 1 || !keys[0].Active || keys[0].Alg != AlgES256 {
 		t.Fatalf("keys = %+v, %v", keys, err)
 	}
 
@@ -68,7 +68,7 @@ func TestVerifyAccessTokenRejects(t *testing.T) {
 		}
 		return c
 	}
-	good, err := s.sign(ctx, accessTokenType, claims(nil))
+	good, err := s.sign(ctx, AlgES256, accessTokenType, claims(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestVerifyAccessTokenRejects(t *testing.T) {
 	}
 
 	signed := func(typ string, c jwt.MapClaims) string {
-		tok, err := s.sign(ctx, typ, c)
+		tok, err := s.sign(ctx, AlgES256, typ, c)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +159,7 @@ func TestRotateSigningKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kid, err := s.RotateSigningKey(ctx)
+	kid, err := s.RotateSigningKey(ctx, AlgES256)
 	if err != nil {
 		t.Fatal(err)
 	}

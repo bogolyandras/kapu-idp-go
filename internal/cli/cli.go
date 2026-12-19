@@ -20,10 +20,10 @@ const Usage = `usage: kapu-idp-go [command]
 With no command the server starts. Commands:
 
   admin-user add --username <name> --email <email>
-  client add --id <id> --redirect-uri <uri>... [--name <n>] [--scope "openid profile"] [--grants "authorization_code refresh_token"] [--public]
+  client add --id <id> --redirect-uri <uri>... [--name <n>] [--scope "openid profile"] [--grants "authorization_code refresh_token"] [--public] [--signing-alg ES256|RS256]
   client list
   client delete <id>
-  key rotate
+  key rotate [--alg ES256|RS256]
 `
 
 // IsCommand reports whether arg is the first word of a CLI command.
@@ -88,14 +88,31 @@ func (c *CLI) run(ctx context.Context, args []string) error {
 }
 
 func (c *CLI) keyRotate(ctx context.Context, args []string) error {
-	if len(args) != 0 {
-		return errors.New("key rotate takes no arguments")
-	}
-	kid, err := c.Svc.RotateSigningKey(ctx)
-	if err != nil {
+	fs := c.flags("key rotate")
+	alg := fs.String("alg", "", "algorithm to rotate: ES256 or RS256 (default: every algorithm that has an active key)")
+	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.Out, "new signing key %s is active; the previous key stays in the JWKS for a while so issued tokens keep working\n", kid)
+	if fs.NArg() != 0 {
+		return errors.New("usage: key rotate [--alg ES256|RS256]")
+	}
+	algs := []string{*alg}
+	if *alg == "" {
+		var err error
+		if algs, err = c.Svc.ActiveSigningAlgs(ctx); err != nil {
+			return err
+		}
+		if len(algs) == 0 {
+			algs = []string{c.Svc.DefaultSigningAlg()}
+		}
+	}
+	for _, a := range algs {
+		kid, err := c.Svc.RotateSigningKey(ctx, a)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(c.Out, "new %s signing key %s is active; the previous key stays in the JWKS for a while so issued tokens keep working\n", a, kid)
+	}
 	return nil
 }
 
@@ -141,6 +158,7 @@ func (c *CLI) clientAdd(ctx context.Context, args []string) error {
 	scope := fs.String("scope", "openid profile email", "space-separated scopes the client may request")
 	grants := fs.String("grants", "", "space-separated grant types (default: derived from the scopes)")
 	public := fs.Bool("public", false, "public client without a secret (PKCE only)")
+	signingAlg := fs.String("signing-alg", "", "algorithm that signs the client's tokens: ES256 or RS256 (default: the server default)")
 	var uris stringList
 	fs.Var(&uris, "redirect-uri", "allowed redirect URI, exact match (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -150,7 +168,7 @@ func (c *CLI) clientAdd(ctx context.Context, args []string) error {
 		return errors.New("client add requires --id (and at least one --redirect-uri unless the only scope is admin:config)")
 	}
 	cl, secret, err := c.Svc.CreateClient(ctx, service.CreateClientParams{
-		ID: *id, Name: *name, RedirectURIs: uris, Scopes: strings.Fields(*scope), GrantTypes: strings.Fields(*grants), Confidential: !*public,
+		ID: *id, Name: *name, RedirectURIs: uris, Scopes: strings.Fields(*scope), GrantTypes: strings.Fields(*grants), Confidential: !*public, SigningAlg: *signingAlg,
 	})
 	if err != nil {
 		return err
@@ -174,13 +192,17 @@ func (c *CLI) clientList(ctx context.Context, args []string) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(c.Out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTYPE\tSCOPES\tGRANTS\tREDIRECT URIS")
+	fmt.Fprintln(tw, "ID\tTYPE\tSIGNING\tSCOPES\tGRANTS\tREDIRECT URIS")
 	for _, cl := range clients {
 		typ := "confidential"
 		if cl.Public() {
 			typ = "public"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", cl.ID, typ, strings.Join(cl.Scopes, " "), strings.Join(cl.GrantTypes, " "), strings.Join(cl.RedirectURIs, ", "))
+		alg := cl.SigningAlg
+		if alg == "" {
+			alg = c.Svc.DefaultSigningAlg()
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", cl.ID, typ, alg, strings.Join(cl.Scopes, " "), strings.Join(cl.GrantTypes, " "), strings.Join(cl.RedirectURIs, ", "))
 	}
 	return tw.Flush()
 }

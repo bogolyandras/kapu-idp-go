@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 
 	"kapu-idp-go/internal/crypto"
 	"kapu-idp-go/internal/store"
@@ -57,7 +58,10 @@ func (s *Service) validateClient(ctx context.Context, p CreateClientParams) (sto
 	} else if len(p.RedirectURIs) > 0 || len(p.PostLogoutRedirectURIs) > 0 {
 		return store.Client{}, invalid("a client without the authorization_code grant must not have redirect URIs")
 	}
-	return store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, GrantTypes: grants, RedirectURIs: uris, PostLogoutRedirectURIs: logoutURIs}, nil
+	if p.SigningAlg != "" && !ValidSigningAlg(p.SigningAlg) {
+		return store.Client{}, invalid("signing_alg must be one of %s", strings.Join(SupportedAlgs, ", "))
+	}
+	return store.Client{ID: p.ID, Name: p.Name, Scopes: scopes, GrantTypes: grants, RedirectURIs: uris, PostLogoutRedirectURIs: logoutURIs, SigningAlg: p.SigningAlg}, nil
 }
 
 // GetClient returns a client by ID.

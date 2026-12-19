@@ -107,7 +107,7 @@ Response:
 }
 ```
 
-`access_token` and `id_token` are ES256 JWTs. Verify the `id_token` with the keys at `/jwks` (check `iss`, `aud` = your client ID, `exp` and the `nonce` you sent). Treat the `access_token` as opaque in your client: it is meant for the IdP's `/userinfo` and for APIs. An API checks the signature, `iss`, `exp` and that its own audience is in `aud` (a string or an array), then the `scope` claim. `GET /.well-known/openid-configuration` lists all endpoints, so OIDC libraries can be pointed at the issuer URL alone. `GET /userinfo` with `Authorization: Bearer <access_token>` returns `sub`, and `preferred_username` / `email` with the `profile` / `email` scopes.
+`access_token` and `id_token` are JWTs signed with the client's algorithm (ES256 unless the client has `signing_alg: RS256`; see the `alg` header). Verify the `id_token` with the keys at `/jwks` (check `iss`, `aud` = your client ID, `exp` and the `nonce` you sent). Treat the `access_token` as opaque in your client: it is meant for the IdP's `/userinfo` and for APIs. An API checks the signature, `iss`, `exp` and that its own audience is in `aud` (a string or an array), then the `scope` claim. `GET /.well-known/openid-configuration` lists all endpoints, so OIDC libraries can be pointed at the issuer URL alone. `GET /userinfo` with `Authorization: Bearer <access_token>` returns `sub`, and `preferred_username` / `email` with the `profile` / `email` scopes.
 
 `refresh_token` is present only if the client has the `refresh_token` grant **and** the authorize request asked for `offline_access`.
 
@@ -199,6 +199,17 @@ The `groups` claim is in the ID token and in `/userinfo` only when **all** of th
 Otherwise the claim is absent (never an empty list). `client_credentials` tokens never have it. It is computed when the token is issued, so a role removed from a user takes effect at the next refresh or `/userinfo` call.
 
 Example, a Forgejo instance whose resource `forgejo-a` has the scope `forgejo-a:login` and the groups `admin` and `user`: register the client with scopes `openid profile email groups forgejo-a:login`, add the same scopes to the OAuth2 login source in Forgejo, set the claim name to `groups`, and the admin group to `admin`.
+
+## Protecting an AWS HTTP API
+
+An API Gateway HTTP API can check Kapu access tokens with a JWT authorizer, so Lambdas behind it only see authenticated calls. Check AWS's current documentation for the algorithms its authorizer accepts; RS256 is the safe choice, which is why clients can opt into it.
+
+1. Create a resource for the API (its `audience` is what the authorizer checks) and a client that lists the resource's scope, with `signing_alg: RS256`. Use a confidential client with `client_credentials` for machines, or a public client with the browser flow for users. Other clients keep ES256 and are unaffected.
+2. In API Gateway, add a JWT authorizer: **issuer** = `KAPU_ISSUER` (public HTTPS, exactly as in the token's `iss`), **audience** = the resource's audience. API Gateway fetches `<issuer>/.well-known/openid-configuration` and then `/jwks`, and picks the RSA key by `kid`.
+3. Require scopes per route if you want them; the authorizer reads the `scope` claim.
+4. The Lambda receives the verified claims in `event.requestContext.authorizer.jwt.claims` (`sub`, `client_id`, `scope`, ...).
+
+Changing a client's `signing_alg` only affects tokens issued afterwards. Tokens already issued keep verifying until they expire, because the old key stays published.
 
 ## What is not built yet
 

@@ -36,6 +36,9 @@ type Service struct {
 	st     *store.Store
 	issuer string
 	keys   keyring
+	// defaultAlg signs the tokens of clients that choose no algorithm; empty
+	// means DefaultSigningAlg. Set it before serving requests.
+	defaultAlg string
 }
 
 // New returns a Service backed by st. issuer is the public base URL (the "iss"
@@ -115,6 +118,8 @@ type CreateClientParams struct {
 	Scopes                 []string // must include "openid" for the authorization code flow
 	GrantTypes             []string // default: derived from the scopes (see defaultGrants)
 	Confidential           bool     // true: a client secret is generated
+	// SigningAlg is ES256 or RS256; empty uses the server default.
+	SigningAlg string
 }
 
 // CreateClient validates and stores a client. For confidential clients it

@@ -37,6 +37,10 @@ func main() {
 		log.Fatalf("store: %v", err)
 	}
 	svc := service.New(st, cfg.Issuer)
+	if err := svc.SetDefaultSigningAlg(cfg.SigningAlg); err != nil {
+		st.Close()
+		log.Fatalf("config: %v", err)
+	}
 	if err := svc.EnsureBuiltinResources(ctx); err != nil {
 		st.Close()
 		log.Fatalf("resources: %v", err)
@@ -54,6 +58,11 @@ func main() {
 		os.Exit(code)
 	}
 	defer st.Close()
+
+	// Generate the signing keys now, not inside the first login request.
+	if err := svc.EnsureKeys(ctx); err != nil {
+		log.Fatalf("signing keys: %v", err)
+	}
 
 	handler := web.NewHandler(st, svc, strings.HasPrefix(cfg.Issuer, "https://"), web.WithTrustedProxies(cfg.TrustedProxies))
 	adminHandler := admin.NewHandler(svc)

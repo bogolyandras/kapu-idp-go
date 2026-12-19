@@ -79,8 +79,8 @@ All planned phases are built. Profile: authorization code + PKCE (S256 only); `c
 ### Tokens and keys
 
 - Access tokens are signed JWTs (`typ: at+jwt`) with `iss`, `aud`, `scope`, `client_id`, `sub` (user tokens only) and a 10 minute lifetime.
-- ES256 via `golang-jwt/jwt/v5`. The key is generated on first use (`internal/service/keys.go`, race-safe with `InsertSigningKeyIfNoActive`) and stored as unencrypted PKCS#8 DER. `/jwks` publishes every row of `signing_keys`; signing uses the newest active one. Verification accepts ES256 only; an unknown `kid` triggers one reload.
-- Rotation: `service.RotateSigningKey` (migration 007 adds `retired_at`). The keyring reloads at most a minute after a rotation by another process.
+- ES256 and RS256 via `golang-jwt/jwt/v5`, at most one active key per algorithm (unique index, migration 010). Keys are generated on first use (`internal/service/keys.go`, race-safe with `InsertSigningKeyIfNoActive(alg)`) and at startup (`EnsureKeys`: every supported algorithm), stored as unencrypted PKCS#8 DER; RSA keys are 3072 bits. `/jwks` publishes every row of `signing_keys`. A client's `signing_alg` (NULL = `KAPU_SIGNING_ALG`, default ES256) decides which active key signs its access and ID tokens (`service.clientAlg`). Verification picks the key by `kid` and requires the header `alg` to equal that key's algorithm (`service.keyFunc`), which blocks algorithm confusion; an unknown `kid` triggers one reload.
+- Rotation: `service.RotateSigningKey(ctx, alg)` rotates one algorithm (`key rotate [--alg]`; migration 007 adds `retired_at`). The keyring reloads at most a minute after a rotation by another process.
 - `Maintain` runs hourly from `main.go`. It deletes expired sessions, codes and refresh tokens (an unexpired rotated or revoked refresh token stays, it is what detects reuse) and keys retired for more than `AccessTokenTTL` + 1 hour.
 - A defaulted `KAPU_ISSUER` logs a warning (it stays optional for local dev). The built-in admin resource's audience is re-synced at startup.
 

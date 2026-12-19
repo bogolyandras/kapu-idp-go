@@ -19,7 +19,18 @@ type Client struct {
 	RedirectURIs []string
 	// PostLogoutRedirectURIs are where RP-initiated logout may redirect to.
 	PostLogoutRedirectURIs []string
-	CreatedAt              time.Time
+	// SigningAlg is the algorithm of the client's tokens (ES256 or RS256); empty
+	// means the server default.
+	SigningAlg string
+	CreatedAt  time.Time
+}
+
+// nullableAlg stores an empty algorithm as NULL.
+func nullableAlg(alg string) any {
+	if alg == "" {
+		return nil
+	}
+	return alg
 }
 
 // Public reports whether the client has no secret (PKCE only).
@@ -40,8 +51,8 @@ func (s *Store) CreateClient(ctx context.Context, c Client) (Client, error) {
 	}
 	now := time.Now().UTC().Unix()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO clients (id, name, secret_hash, scopes, grant_types, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Name, secret, strings.Join(c.Scopes, " "), strings.Join(c.GrantTypes, " "), now); err != nil {
+		`INSERT INTO clients (id, name, secret_hash, scopes, grant_types, signing_alg, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Name, secret, strings.Join(c.Scopes, " "), strings.Join(c.GrantTypes, " "), nullableAlg(c.SigningAlg), now); err != nil {
 		if isConflict(err) {
 			return Client{}, ErrConflict
 		}
@@ -78,12 +89,12 @@ func insertPostLogoutURIs(ctx context.Context, tx *sql.Tx, c Client) error {
 // ClientByID returns the client with its redirect URIs, or ErrNotFound.
 func (s *Store) ClientByID(ctx context.Context, id string) (Client, error) {
 	var c Client
-	var secret sql.NullString
+	var secret, alg sql.NullString
 	var scopes, grants string
 	var created int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, secret_hash, scopes, grant_types, created_at FROM clients WHERE id = ?`, id).
-		Scan(&c.ID, &c.Name, &secret, &scopes, &grants, &created)
+		`SELECT id, name, secret_hash, scopes, grant_types, signing_alg, created_at FROM clients WHERE id = ?`, id).
+		Scan(&c.ID, &c.Name, &secret, &scopes, &grants, &alg, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Client{}, ErrNotFound
 	}
@@ -91,6 +102,7 @@ func (s *Store) ClientByID(ctx context.Context, id string) (Client, error) {
 		return Client{}, err
 	}
 	c.SecretHash = secret.String
+	c.SigningAlg = alg.String
 	c.Scopes = strings.Fields(scopes)
 	c.GrantTypes = strings.Fields(grants)
 	c.CreatedAt = time.Unix(created, 0).UTC()
@@ -190,8 +202,8 @@ func (s *Store) UpdateClient(ctx context.Context, c Client) (Client, error) {
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE clients SET name = ?, scopes = ?, grant_types = ? WHERE id = ?`,
-		c.Name, strings.Join(c.Scopes, " "), strings.Join(c.GrantTypes, " "), c.ID)
+		`UPDATE clients SET name = ?, scopes = ?, grant_types = ?, signing_alg = ? WHERE id = ?`,
+		c.Name, strings.Join(c.Scopes, " "), strings.Join(c.GrantTypes, " "), nullableAlg(c.SigningAlg), c.ID)
 	if err != nil {
 		return Client{}, err
 	}
@@ -235,4 +247,15 @@ func (s *Store) SetClientSecretHash(ctx context.Context, id, hash string) error 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// ClientSigningAlg returns a client's signing algorithm, empty if it uses the
+// server default. Returns ErrNotFound if the client does not exist.
+func (s *Store) ClientSigningAlg(ctx context.Context, id string) (string, error) {
+	var alg sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT signing_alg FROM clients WHERE id = ?`, id).Scan(&alg)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return alg.String, err
 }

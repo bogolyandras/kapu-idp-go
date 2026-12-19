@@ -26,6 +26,9 @@ type Config struct {
 	// TrustedProxies are the addresses of reverse proxies whose
 	// X-Forwarded-For header may be believed.
 	TrustedProxies []netip.Prefix
+	// SigningAlg is the signing algorithm of clients that do not choose one
+	// (ES256 or RS256).
+	SigningAlg string
 }
 
 // Load reads configuration using getenv (typically os.Getenv).
@@ -34,13 +37,15 @@ type Config struct {
 //	KAPU_ISSUER   public issuer URL         (default "http://localhost:8080")
 //	KAPU_ADMIN_ADDR  separate listen address for the admin API (default: served on KAPU_ADDR)
 //	KAPU_TRUSTED_PROXIES  comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For is trusted (default: none)
+//	KAPU_SIGNING_ALG  token signing algorithm of clients that choose none: ES256 or RS256 (default "ES256")
 //	KAPU_DB_PATH  SQLite database file path (default "kapu.db")
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{
-		Addr:      valueOr(getenv("KAPU_ADDR"), ":8080"),
-		Issuer:    valueOr(getenv("KAPU_ISSUER"), "http://localhost:8080"),
-		DBPath:    valueOr(getenv("KAPU_DB_PATH"), "kapu.db"),
-		AdminAddr: getenv("KAPU_ADMIN_ADDR"),
+		Addr:       valueOr(getenv("KAPU_ADDR"), ":8080"),
+		Issuer:     valueOr(getenv("KAPU_ISSUER"), "http://localhost:8080"),
+		DBPath:     valueOr(getenv("KAPU_DB_PATH"), "kapu.db"),
+		AdminAddr:  getenv("KAPU_ADMIN_ADDR"),
+		SigningAlg: valueOr(getenv("KAPU_SIGNING_ALG"), "ES256"),
 
 		IssuerDefaulted: getenv("KAPU_ISSUER") == "",
 	}
@@ -80,6 +85,9 @@ func parseProxies(s string) ([]netip.Prefix, error) {
 }
 
 func (c Config) validate() error {
+	if c.SigningAlg != "ES256" && c.SigningAlg != "RS256" {
+		return fmt.Errorf("KAPU_SIGNING_ALG must be ES256 or RS256, got %q", c.SigningAlg)
+	}
 	u, err := url.Parse(c.Issuer)
 	if err != nil {
 		return fmt.Errorf("KAPU_ISSUER: %w", err)

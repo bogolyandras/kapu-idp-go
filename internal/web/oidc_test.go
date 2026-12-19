@@ -128,7 +128,7 @@ func TestDiscovery(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		"response_types_supported": "code", "code_challenge_methods_supported": "S256",
-		"id_token_signing_alg_values_supported": "ES256", "subject_types_supported": "public",
+		"subject_types_supported": "public",
 	} {
 		if l, _ := d[k].([]any); len(l) != 1 || l[0] != want {
 			t.Errorf("%s = %v, want [%s]", k, d[k], want)
@@ -290,5 +290,16 @@ func TestUserinfoCORS(t *testing.T) {
 	}
 	if rec := e.do("OPTIONS", "/userinfo", func(req *http.Request) { req.Header.Set("Origin", "https://evil.example") }); rec.Code != 403 {
 		t.Errorf("foreign preflight: %d", rec.Code)
+	}
+}
+
+func TestDiscoveryListsBothSigningAlgorithms(t *testing.T) {
+	e := newTokenEnv(t)
+	var d map[string]any
+	if err := json.Unmarshal(e.do("GET", "/.well-known/openid-configuration", nil).Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := d["id_token_signing_alg_values_supported"].([]any); len(l) != 2 || l[0] != "ES256" || l[1] != "RS256" {
+		t.Errorf("id_token_signing_alg_values_supported = %v", d["id_token_signing_alg_values_supported"])
 	}
 }

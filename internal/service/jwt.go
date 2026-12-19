@@ -25,12 +25,17 @@ const accessTokenType = "at+jwt"
 // clockSkew is the leeway allowed when checking exp and iat.
 const clockSkew = 30 * time.Second
 
-func (s *Service) sign(ctx context.Context, typ string, claims jwt.MapClaims) (string, error) {
-	k, err := s.activeKey(ctx)
+// sign signs claims with the active key of algorithm alg.
+func (s *Service) sign(ctx context.Context, alg, typ string, claims jwt.MapClaims) (string, error) {
+	k, err := s.activeKey(ctx, alg)
 	if err != nil {
 		return "", err
 	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	method := jwt.SigningMethod(jwt.SigningMethodES256)
+	if alg == AlgRS256 {
+		method = jwt.SigningMethodRS256
+	}
+	tok := jwt.NewWithClaims(method, claims)
 	tok.Header["kid"] = k.kid
 	tok.Header["typ"] = typ
 	return tok.SignedString(k.priv)
@@ -40,6 +45,10 @@ func (s *Service) sign(ctx context.Context, typ string, claims jwt.MapClaims) (s
 // which carry client_id only. aud is derived from the scopes (see tokenAudience).
 func (s *Service) mintAccessToken(ctx context.Context, userID, clientID, scope string) (string, error) {
 	aud, err := s.tokenAudience(ctx, strings.Fields(scope))
+	if err != nil {
+		return "", err
+	}
+	alg, err := s.clientAlg(ctx, clientID)
 	if err != nil {
 		return "", err
 	}
@@ -60,7 +69,7 @@ func (s *Service) mintAccessToken(ctx context.Context, userID, clientID, scope s
 	if userID != "" {
 		claims["sub"] = userID
 	}
-	return s.sign(ctx, accessTokenType, claims)
+	return s.sign(ctx, alg, accessTokenType, claims)
 }
 
 // mintIDToken signs an ID token for clientID. nonce is empty when there was none
@@ -68,6 +77,10 @@ func (s *Service) mintAccessToken(ctx context.Context, userID, clientID, scope s
 // groups claim is released.
 func (s *Service) mintIDToken(ctx context.Context, userID, clientID string, authTime time.Time, nonce, scope string) (string, error) {
 	groups, err := s.userGroups(ctx, userID, strings.Fields(scope))
+	if err != nil {
+		return "", err
+	}
+	alg, err := s.clientAlg(ctx, clientID)
 	if err != nil {
 		return "", err
 	}
@@ -86,7 +99,7 @@ func (s *Service) mintIDToken(ctx context.Context, userID, clientID string, auth
 	if len(groups) > 0 {
 		claims["groups"] = groups
 	}
-	return s.sign(ctx, "JWT", claims)
+	return s.sign(ctx, alg, "JWT", claims)
 }
 
 // AccessClaims are the verified claims of an access token.
@@ -102,7 +115,7 @@ func (s *Service) VerifyAccessToken(ctx context.Context, raw string) (AccessClai
 	return s.VerifyAccessTokenFor(ctx, raw, s.issuer)
 }
 
-// VerifyAccessTokenFor checks the signature (ES256 only, against our own keys),
+// VerifyAccessTokenFor checks the signature (against our own keys),
 // the type, issuer, audience and expiry of an access token issued by this IdP.
 // audience is the one the caller is a resource server for; the token's aud
 // may list others too.
@@ -114,12 +127,32 @@ func (s *Service) VerifyAccessTokenFor(ctx context.Context, raw, audience string
 	return accessClaims(claims), nil
 }
 
+// keyFunc selects the verification key by kid and requires the token's alg
+// header to be the algorithm of that key. The header alone never decides, which
+// blocks algorithm confusion (an ES256 token against an RSA key and the like).
+func (s *Service) keyFunc(ctx context.Context) jwt.Keyfunc {
+	return func(t *jwt.Token) (any, error) {
+		kid, _ := t.Header["kid"].(string)
+		if kid == "" {
+			return nil, errors.New("no kid")
+		}
+		pub, alg, err := s.verificationKey(ctx, kid)
+		if err != nil {
+			return nil, err
+		}
+		if t.Method.Alg() != alg {
+			return nil, errors.New("token algorithm does not match its key")
+		}
+		return pub, nil
+	}
+}
+
 // verifyJWT does the checks above. An empty audience skips the audience check,
 // for introspection, where the caller is not the token's resource server.
 func (s *Service) verifyJWT(ctx context.Context, raw, audience string) (jwt.MapClaims, error) {
 	var claims jwt.MapClaims
 	opts := []jwt.ParserOption{
-		jwt.WithValidMethods([]string{SigningAlg}),
+		jwt.WithValidMethods(SupportedAlgs),
 		jwt.WithIssuer(s.issuer),
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuedAt(),
@@ -128,13 +161,7 @@ func (s *Service) verifyJWT(ctx context.Context, raw, audience string) (jwt.MapC
 	if audience != "" {
 		opts = append(opts, jwt.WithAudience(audience))
 	}
-	tok, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) {
-		kid, _ := t.Header["kid"].(string)
-		if kid == "" {
-			return nil, errors.New("no kid")
-		}
-		return s.publicKey(ctx, kid)
-	}, opts...)
+	tok, err := jwt.ParseWithClaims(raw, &claims, s.keyFunc(ctx), opts...)
 	if err != nil || !tok.Valid || tok.Header["typ"] != accessTokenType {
 		return nil, ErrInvalidToken
 	}

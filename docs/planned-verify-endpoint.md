@@ -57,7 +57,7 @@ The three user headers are absent for machine (`client_credentials`) tokens, whi
 
 In order, all of them failures of `401` unless noted:
 
-1. Signature (ES256 only, against Kapu's own keys), `iss`, `exp` and `typ: at+jwt`. These are the checks the admin API and `/userinfo` already use (`service.VerifyAccessTokenFor`).
+1. Signature (ES256 or RS256, against Kapu's own keys), `iss`, `exp` and `typ: at+jwt`. These are the checks the admin API and `/userinfo` already use (`service.VerifyAccessTokenFor`).
 2. Audience equals `?aud=`, or the issuer when absent.
 3. The scopes `admin:config` and `admin:users` are never accepted. They have their own tiers and audience, and a proxy must not be a way to use them.
 4. The token's client still exists, and the user (if any) still exists. A deleted client or user stops working on the next call instead of when the token expires after 10 minutes.

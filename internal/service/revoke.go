@@ -89,19 +89,14 @@ type IDTokenHint struct {
 }
 
 // VerifyIDTokenHint checks an ID token this IdP issued (OIDC RP-Initiated
-// Logout 1.0 section 2): our signature (ES256 only) and issuer. It may be
+// Logout 1.0 section 2): our signature and issuer. It may be
 // expired, since logout is often requested long after sign-in, and the check
 // excludes access tokens, which carry another JOSE type. Anything wrong is
 // ErrInvalidToken.
 func (s *Service) VerifyIDTokenHint(ctx context.Context, raw string) (IDTokenHint, error) {
 	var claims jwt.MapClaims
-	tok, err := jwt.ParseWithClaims(raw, &claims, func(t *jwt.Token) (any, error) {
-		kid, _ := t.Header["kid"].(string)
-		if kid == "" {
-			return nil, errors.New("no kid")
-		}
-		return s.publicKey(ctx, kid)
-	}, jwt.WithValidMethods([]string{SigningAlg}), jwt.WithIssuer(s.issuer), jwt.WithoutClaimsValidation())
+	tok, err := jwt.ParseWithClaims(raw, &claims, s.keyFunc(ctx),
+		jwt.WithValidMethods(SupportedAlgs), jwt.WithIssuer(s.issuer), jwt.WithoutClaimsValidation())
 	if err != nil || !tok.Valid || tok.Header["typ"] != "JWT" {
 		return IDTokenHint{}, ErrInvalidToken
 	}

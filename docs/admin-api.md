@@ -21,7 +21,7 @@ Access tokens last 10 minutes. On each request the client (and, for `admin:users
 | Route | Scope | Notes |
 |---|---|---|
 | `GET /clients`, `GET /clients/{id}` | config | |
-| `PUT /clients/{id}` | config | The `admin:config` scope cannot be given through the API (CLI only; a client that has it may be re-PUT). Create (`201`) or replace (`200`). Body: `name`, `confidential`, `scopes`, `grant_types`, `redirect_uris`, `post_logout_redirect_uris` (optional, where `/end_session` may redirect; same rules as redirect URIs). A new confidential client's response includes `client_secret`, once. The type (confidential or public) cannot change. Same validation as the CLI |
+| `PUT /clients/{id}` | config | The `admin:config` scope cannot be given through the API (CLI only; a client that has it may be re-PUT). Create (`201`) or replace (`200`). Body: `name`, `confidential`, `scopes`, `grant_types`, `redirect_uris`, `post_logout_redirect_uris` (optional, where `/end_session` may redirect; same rules as redirect URIs), `signing_alg` (optional, `ES256` or `RS256`: which key signs this client's access and ID tokens; omitted or `null` = the server default `KAPU_SIGNING_ALG`, so a PUT without it resets the client to the default). A new confidential client's response includes `client_secret`, once. The type (confidential or public) cannot change. Same validation as the CLI |
 | `DELETE /clients/{id}` | config | `204` |
 | `POST /clients/{id}/secret` | config | New secret (shown once); the old one stops working. Confidential clients only |
 | `GET /resources`, `GET /resources/{id}` | config or users | |
@@ -47,7 +47,7 @@ Request bodies must be `application/json` (else `415`), at most 1 MiB, with no u
 ```json
 {"id": "orders-svc", "name": "Orders service", "confidential": true,
  "scopes": ["billing:read"], "grant_types": ["client_credentials"],
- "redirect_uris": [], "post_logout_redirect_uris": [],
+ "redirect_uris": [], "post_logout_redirect_uris": [], "signing_alg": null,
  "created_at": "2026-12-17T10:00:00Z"}
 ```
 

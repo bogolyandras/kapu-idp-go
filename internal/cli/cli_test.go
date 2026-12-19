@@ -77,3 +77,38 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("usage: %d %q", code, out)
 	}
 }
+
+func TestCLISigningAlg(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := service.New(st, "http://localhost:8080")
+
+	if code, _, errs := run(t, svc, "client", "add", "--id", "aws", "--public", "--scope", "openid", "--redirect-uri", "https://a.example.com/cb", "--signing-alg", "RS256"); code != 0 {
+		t.Fatalf("client add: %d %q", code, errs)
+	}
+	if code, _, errs := run(t, svc, "client", "add", "--id", "bad", "--public", "--scope", "openid", "--redirect-uri", "https://a.example.com/cb", "--signing-alg", "HS256"); code != 1 || !strings.Contains(errs, "signing_alg") {
+		t.Fatalf("bad alg: %d %q", code, errs)
+	}
+	if _, out, _ := run(t, svc, "client", "list"); !strings.Contains(out, "RS256") {
+		t.Fatalf("client list: %q", out)
+	}
+
+	// Rotation: one algorithm, or every algorithm that has a key.
+	if code, out, errs := run(t, svc, "key", "rotate", "--alg", "RS256"); code != 0 || !strings.Contains(out, "new RS256 signing key") {
+		t.Fatalf("rotate RS256: %d %q %q", code, out, errs)
+	}
+	if code, _, _ := run(t, svc, "key", "rotate", "--alg", "PS256"); code != 1 {
+		t.Fatal("unsupported algorithm accepted")
+	}
+	if code, out, _ := run(t, svc, "key", "rotate"); code != 0 || strings.Contains(out, "ES256") || !strings.Contains(out, "new RS256") {
+		t.Fatalf("rotate all (only RS256 has a key): %d %q", code, out)
+	}
+	keys, _ := st.ListSigningKeys(ctx)
+	if len(keys) != 2 {
+		t.Fatalf("%d keys, want 2 (the first rotate created one, the second retired it)", len(keys))
+	}
+}
