@@ -1,5 +1,7 @@
 # kapu-idp-go
 
+[![CI](https://github.com/bogolyandras/kapu-idp-go/actions/workflows/ci.yml/badge.svg)](https://github.com/bogolyandras/kapu-idp-go/actions/workflows/ci.yml)
+
 A minimal identity provider (IdP) written in Go, in the spirit of [Rauthy](https://github.com/sebadob/rauthy) and Keycloak, but much smaller.
 
 ## Goals
